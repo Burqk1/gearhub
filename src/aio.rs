@@ -20,6 +20,7 @@ pub fn crc8(data: &[u8]) -> u8 {
     crc
 }
 
+#[derive(Clone, Copy, Debug)]
 pub struct Status {
     pub liquid_c: f32,
     pub fan1_duty: u8,
@@ -64,7 +65,7 @@ pub fn read_status(api: &HidApi, seq: u8) -> Result<Status> {
     })
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PumpMode {
     Quiet = 0,
     Balanced = 1,

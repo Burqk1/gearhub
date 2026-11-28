@@ -1,9 +1,17 @@
+#![windows_subsystem = "windows"]
+
 mod aio;
+mod config;
+mod devices;
 mod hid;
 mod probe;
+mod tray;
 
 use anyhow::Result;
 use std::{thread, time::Duration};
+use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+use windows_sys::Win32::System::Threading::CreateMutexW;
 
 fn aio_quiet() -> Result<()> {
     let api = hidapi::HidApi::new()?;
@@ -11,27 +19,48 @@ fn aio_quiet() -> Result<()> {
     aio::print_status(&api)?;
     let fw = aio::set_cooling(&api, 2, aio::PumpMode::Balanced, &aio::QUIET_CURVE)?;
     println!("\nSessiz egri uygulandi (pompa: Dengeli). Cihaz yazilimi: {fw}");
-    for (t, d) in aio::QUIET_CURVE {
-        println!("  {t} °C -> %{d}");
-    }
     println!("\nFanlarin yavaslamasi bekleniyor (8 sn)...");
     thread::sleep(Duration::from_secs(8));
     println!("Sonra:");
     aio::print_status(&api)
 }
 
+/// Only one tray instance at a time.
+fn already_running() -> bool {
+    let name: Vec<u16> = "Local\\GearHubTray\0".encode_utf16().collect();
+    unsafe {
+        CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        GetLastError() == ERROR_ALREADY_EXISTS
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |s: &str| args.iter().any(|a| a == s);
-    println!("GearHub {}", env!("CARGO_PKG_VERSION"));
-    let result = if has("aio-quiet") {
-        aio_quiet()
-    } else if has("aio") {
-        hidapi::HidApi::new().map_err(Into::into).and_then(|api| aio::print_status(&api))
-    } else {
-        probe::run(has("-v") || has("--verbose"))
-    };
-    if let Err(e) = result {
+    let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v");
+
+    if cli {
+        // GUI-subsystem exe: borrow the parent console so println! is visible.
+        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        println!("GearHub {}", env!("CARGO_PKG_VERSION"));
+        let r = if has("aio-quiet") {
+            aio_quiet()
+        } else if has("aio") {
+            hidapi::HidApi::new().map_err(Into::into).and_then(|api| aio::print_status(&api))
+        } else {
+            probe::run(has("-v"))
+        };
+        if let Err(e) = r {
+            eprintln!("Hata: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if already_running() {
+        return;
+    }
+    if let Err(e) = tray::run() {
         eprintln!("Hata: {e:#}");
         std::process::exit(1);
     }
