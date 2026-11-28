@@ -31,6 +31,18 @@ pub enum KbOp {
     Read,
     Sleep(u8),
     Effect(u8, crate::control::keyboard::Speed, u8, crate::control::Rgb),
+    /// `51 3A` (verified)
+    LowBattery(u8),
+    /// `51 39` (verified)
+    PowerSaving(bool),
+    OledOn(bool),
+    OledBrightness(u8),
+    /// built-in animation 0..5 (verified via `21 00`)
+    OledAnimation(u8),
+    /// push the current local time to the OLED clock
+    OledTime,
+    /// key code -> target code (`dst == src` restores)
+    KeyBind(u8, u16),
 }
 
 #[derive(Clone, Debug)]
@@ -38,9 +50,13 @@ pub struct KbCfg {
     pub state: crate::control::keyboard::KbState,
     /// (battery %, sleep id, charging)
     pub power: (u8, u8, bool),
+    pub low_battery: u8,
+    pub power_saving: bool,
+    pub oled_animation: Option<u8>,
 }
 
 fn kb_op(api: &hidapi::HidApi, op: &KbOp) -> anyhow::Result<KbCfg> {
+    use crate::config::devstate_set;
     let k = crate::control::keyboard::Keyboard::open(api)?;
     match op {
         KbOp::Read => {}
@@ -52,8 +68,53 @@ fn kb_op(api: &hidapi::HidApi, op: &KbOp) -> anyhow::Result<KbCfg> {
             // persist (`50 55`, verified)
             k.save_lighting()?;
         }
+        KbOp::LowBattery(p) => {
+            k.set_low_battery(*p)?;
+        }
+        KbOp::PowerSaving(on) => {
+            k.set_power_saving(*on)?;
+        }
+        KbOp::OledOn(on) => {
+            k.set_oled_on(*on)?;
+            devstate_set("kb_oled_on", Some(if *on { "1" } else { "0" }));
+        }
+        KbOp::OledBrightness(p) => {
+            k.set_oled_brightness(*p)?;
+            devstate_set("kb_oled_bright", Some(&p.to_string()));
+        }
+        KbOp::OledAnimation(i) => {
+            k.set_oled_animation(*i)?;
+        }
+        KbOp::OledTime => {
+            let t = local_time();
+            k.set_oled_time(t.0, t.1, t.2, t.3, t.4)?;
+        }
+        KbOp::KeyBind(src, dst) => {
+            k.set_key_binding(*src, *dst)?;
+            k.save_lighting()?;
+            let key = format!("kb_bind_{src:02X}");
+            if *dst == *src as u16 {
+                devstate_set(&key, None);
+            } else {
+                devstate_set(&key, Some(&format!("{dst:04X}")));
+            }
+        }
     }
-    Ok(KbCfg { state: k.read_state()?, power: k.read_power()? })
+    let power = k.read_power()?;
+    Ok(KbCfg {
+        state: k.read_state()?,
+        power,
+        low_battery: k.read_low_battery()?,
+        power_saving: k.read_power_saving()?,
+        oled_animation: k.read_oled_animation().ok().filter(|a| *a < crate::control::keyboard::OLED_ANIMATIONS),
+    })
+}
+
+/// (year, month, day, hour, minute) in local time.
+fn local_time() -> (u16, u8, u8, u8, u8) {
+    let mut st = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut st) };
+    (st.wYear, st.wMonth as u8, st.wDay as u8, st.wHour as u8, st.wMinute as u8)
 }
 
 #[derive(Clone, Debug)]
@@ -63,12 +124,18 @@ pub enum HeadsetOp {
     Lighting(u8, u8, crate::control::Rgb),
     Sleep(u8),
     LowBattery(u8),
+    EqOn(bool),
+    Eq([u8; 10]),
+    Sidetone(bool, u8),
+    NoiseReduction(bool, u8),
 }
 
 #[derive(Clone, Debug)]
 pub struct HeadsetCfg {
     pub lighting: crate::control::headset::HeadsetLighting,
     pub power: crate::control::headset::HeadsetPower,
+    /// None if the audio reads failed (kept separate so lighting/power still show)
+    pub audio: Option<crate::control::headset::HeadsetAudio>,
 }
 
 fn headset_op(api: &hidapi::HidApi, op: &HeadsetOp) -> anyhow::Result<HeadsetCfg> {
@@ -87,8 +154,20 @@ fn headset_op(api: &hidapi::HidApi, op: &HeadsetOp) -> anyhow::Result<HeadsetCfg
         HeadsetOp::LowBattery(p) => {
             h.set_low_battery(*p)?;
         }
+        HeadsetOp::EqOn(on) => {
+            h.set_eq_on(*on)?;
+        }
+        HeadsetOp::Eq(g) => {
+            h.set_eq(*g)?;
+        }
+        HeadsetOp::Sidetone(on, lv) => {
+            h.set_sidetone(*on, *lv)?;
+        }
+        HeadsetOp::NoiseReduction(on, lv) => {
+            h.set_noise_reduction(*on, *lv)?;
+        }
     }
-    Ok(HeadsetCfg { lighting: h.read_lighting()?, power: h.read_power()? })
+    Ok(HeadsetCfg { lighting: h.read_lighting()?, power: h.read_power()?, audio: h.read_audio().ok() })
 }
 
 /// Mouse operations exposed to the UI. Each one was verified on the

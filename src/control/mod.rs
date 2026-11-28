@@ -2,7 +2,9 @@
 //!
 //! Every packet goes through [`Conn::send`], which refuses anything not on
 //! the allow-list in docs/PROTOCOLS.md (`12 xx`, `50 02`, `50 03`, `50 55`,
-//! `51 xx`, `C0 81`) and refuses `50 40` (Delta II factory reset) explicitly.
+//! `51 xx`, `C0 81`) plus a short per-device list of exact 2-byte commands
+//! (see each device module), and refuses `50 40` (Delta II factory reset)
+//! explicitly, even if a device list named it.
 //! Packet builders are pure functions so they can be unit-tested without
 //! touching hardware. Byte layouts were cross-checked against G-Helper
 //! (GPL-3.0, pinned in PROTOCOLS.md); this is an independent implementation.
@@ -61,6 +63,18 @@ pub fn check_allowed(payload: &[u8]) -> Result<()> {
     }
 }
 
+/// Device-specific extra commands, matched on their exact first two bytes.
+/// The common list above is always checked first, so `50 40` stays refused.
+pub fn check_allowed_for(payload: &[u8], extra: &[[u8; 2]]) -> Result<()> {
+    if matches!(payload, [0x50, 0x40, ..]) {
+        bail!("50 40 (fabrika sifirlama) kesinlikle yasak");
+    }
+    if payload.len() >= 2 && extra.iter().any(|e| e[..] == payload[..2]) {
+        return Ok(());
+    }
+    check_allowed(payload)
+}
+
 /// Byte at payload offset `i`, or an error if the reply was too short.
 pub(crate) fn at(r: &[u8], i: usize) -> Result<u8> {
     r.get(i)
@@ -85,6 +99,7 @@ pub struct Conn {
     framing: Framing,
     timeout: Duration,
     tries: u8,
+    extra: &'static [[u8; 2]],
 }
 
 impl Conn {
@@ -94,12 +109,18 @@ impl Conn {
         for t in targets {
             for info in hid::find(api, t) {
                 match hid::open(api, info) {
-                    Ok(dev) => return Ok(Conn { dev, framing, timeout, tries: tries.max(1) }),
+                    Ok(dev) => return Ok(Conn { dev, framing, timeout, tries: tries.max(1), extra: &[] }),
                     Err(e) => last = e,
                 }
             }
         }
         Err(last)
+    }
+
+    /// Allow these extra 2-byte command prefixes on this connection only.
+    pub fn with_extra(mut self, extra: &'static [[u8; 2]]) -> Conn {
+        self.extra = extra;
+        self
     }
 
     /// Max payload bytes per packet (write length minus the report-ID byte).
@@ -112,7 +133,7 @@ impl Conn {
     /// an error immediately; timeouts are retried up to `tries` times (all our
     /// writes carry absolute values, so a repeat is harmless).
     pub fn send(&self, payload: &[u8], echo_len: usize) -> Result<Vec<u8>> {
-        check_allowed(payload)?;
+        check_allowed_for(payload, self.extra)?;
         if payload.len() > self.max_payload() {
             bail!("paket cok uzun: {} > {}", payload.len(), self.max_payload());
         }
@@ -141,6 +162,16 @@ mod tests {
         for bad in [&[0x50u8, 0x40][..], &[0x41, 0x03], &[0x61, 0x11], &[0x50, 0x01], &[0xC0, 0x80], &[], &[0x12]] {
             assert!(check_allowed(bad).is_err(), "{bad:02X?}");
         }
+    }
+
+    #[test]
+    fn extra_list_is_exact_and_cannot_unblock_reset() {
+        const X: [[u8; 2]; 2] = [[0x41, 0x03], [0x50, 0x40]];
+        assert!(check_allowed_for(&[0x41, 0x03, 0, 0, 1], &X).is_ok());
+        assert!(check_allowed_for(&[0x41, 0x04], &X).is_err());
+        assert!(check_allowed_for(&[0x50, 0x40], &X).is_err());
+        assert!(check_allowed_for(&[0x12, 0x00], &X).is_ok());
+        assert!(check_allowed_for(&[0x41], &X).is_err());
     }
 
     #[test]

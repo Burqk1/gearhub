@@ -383,17 +383,20 @@ pub fn ac_combo(ui: &mut egui::Ui, id: &str, width: f32, opts: &[&str], sel: usi
         .width(width)
         .frame(egui::Frame::new().fill(Color32::from_rgb(0x2B, 0x2B, 0x2B)).inner_margin(egui::Margin::same(4)))
         .show(|ui| {
-            for (i, o) in opts.iter().enumerate() {
-                let (ir, iresp) = ui.allocate_exact_size(Vec2::new(width - 8.0, 32.0), Sense::click());
-                if i == sel || iresp.hovered() {
-                    ui.painter().rect_filled(ir, 4.0, if iresp.hovered() { Color32::from_rgb(0x3A, 0x3A, 0x3A) } else { CARD });
+            // long lists (key codes) scroll instead of running off the window
+            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                for (i, o) in opts.iter().enumerate() {
+                    let (ir, iresp) = ui.allocate_exact_size(Vec2::new(width - 8.0, 32.0), Sense::click());
+                    if i == sel || iresp.hovered() {
+                        ui.painter().rect_filled(ir, 4.0, if iresp.hovered() { Color32::from_rgb(0x3A, 0x3A, 0x3A) } else { CARD });
+                    }
+                    ui.painter().text(Pos2::new(ir.left() + 10.0, ir.center().y), Align2::LEFT_CENTER, *o, f_reg(14.0), TEXT);
+                    if iresp.clicked() {
+                        out = Some(i);
+                        egui::Popup::close_id(ui.ctx(), pid);
+                    }
                 }
-                ui.painter().text(Pos2::new(ir.left() + 10.0, ir.center().y), Align2::LEFT_CENTER, *o, f_reg(14.0), TEXT);
-                if iresp.clicked() {
-                    out = Some(i);
-                    egui::Popup::close_id(ui.ctx(), pid);
-                }
-            }
+            });
         });
     out
 }
@@ -681,6 +684,14 @@ impl Assets {
         let key = format!("file:{}:{px}", path.display());
         let p = path.to_path_buf();
         self.cached(ctx, key, move || icons::rasterize(&p, px)).map(|t| (t.id(), t.size_vec2()))
+    }
+
+    /// SVG as a white mask (tint with the paint colour).
+    pub fn svg_file_mask(&mut self, ctx: &egui::Context, path: &std::path::Path, logical_px: f32) -> Option<(egui::TextureId, Vec2)> {
+        let px = (logical_px * self.ppp.max(1.0) * 2.0) as u32;
+        let key = format!("mask:{}:{px}", path.display());
+        let p = path.to_path_buf();
+        self.cached(ctx, key, move || icons::rasterize_mask(&p, px)).map(|t| (t.id(), t.size_vec2()))
     }
 }
 

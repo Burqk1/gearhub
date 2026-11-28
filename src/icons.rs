@@ -57,6 +57,17 @@ pub fn rasterize(path: &std::path::Path, px: u32) -> Option<ColorImage> {
     Some(ColorImage::from_rgba_premultiplied([w as usize, h as usize], pix.data()))
 }
 
+/// Like [`rasterize`] but every pixel becomes white (shape kept in alpha),
+/// so the result can be tinted to any colour.
+pub fn rasterize_mask(path: &std::path::Path, px: u32) -> Option<ColorImage> {
+    let mut img = rasterize(path, px)?;
+    for c in img.pixels.iter_mut() {
+        let a = c.a();
+        *c = eframe::egui::Color32::from_rgba_premultiplied(a, a, a, a);
+    }
+    Some(img)
+}
+
 /// Natural (CSS) size of an SVG from its width/height/viewBox.
 pub fn svg_size(path: &std::path::Path) -> Option<(f32, f32)> {
     use resvg::usvg;

@@ -105,3 +105,44 @@ pub fn save(c: &Config) {
         let _ = fs::write(p, format!("fan_profile={}\npump_mode={}\n", c.fan.key(), pump_key(c.pump)));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Device state the hardware cannot report back (OLED on/brightness, keyboard
+// key bindings). Written only after the device accepted the command.
+// ---------------------------------------------------------------------------
+
+fn devstate_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("GearHub").join("devstate.txt"))
+}
+
+pub fn devstate() -> std::collections::BTreeMap<String, String> {
+    let mut m = std::collections::BTreeMap::new();
+    if let Some(text) = devstate_path().and_then(|p| fs::read_to_string(p).ok()) {
+        for line in text.lines() {
+            if let Some((k, v)) = line.split_once('=') {
+                m.insert(k.trim().to_string(), v.trim().to_string());
+            }
+        }
+    }
+    m
+}
+
+/// Set (or with `None` remove) one key.
+pub fn devstate_set(key: &str, val: Option<&str>) {
+    let mut m = devstate();
+    match val {
+        Some(v) => {
+            m.insert(key.to_string(), v.to_string());
+        }
+        None => {
+            m.remove(key);
+        }
+    }
+    if let Some(p) = devstate_path() {
+        if let Some(dir) = p.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let text: String = m.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        let _ = fs::write(p, text);
+    }
+}

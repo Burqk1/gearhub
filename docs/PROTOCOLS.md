@@ -106,3 +106,21 @@ GearHub v0.8.0 uses these setters in the keyboard Aydınlatma (10 effects → id
 - Headset low-battery warning through the energy packet (sleep and prompt kept): 20→30→20 OK.
 - Keyboard low-battery warning: the write is `51 37 00 00 <pct>`. The readback is assumed to be `12 01` P9, which reads 0x14 = 20 and matches AC. The write test is pending until the keyboard is awake.
 - Mouse button bindings (from G-Helper `AsusMouse`): read `12 05 00 00 00` gives u16 LE action codes at P4+2·slot. The slot order is left, right, middle, back (01E4), forward (01E5), DPI (01E6), scroll up (01E8), scroll down (01E9). Write is `51 21 00 00 <src lo hi> <dst lo hi>`. All 8 slots read back as their defaults. Forward→Back→Forward read back correctly. GearHub refuses to remap the left button. Live in v0.8.1 for the "Fare işlevi" category. v0.8.2 adds the multimedia codes (00F0..00F6): Forward→Mute→Forward read back correctly. Keyboard-key and macro bindings are still preview.
+
+## Hardware verification log: round 3 (2026-11-28)
+
+Source of the AZOTH power commands: `ArmouryKbSDK.dll` (AC KeyboardSDK) maps its XML keys to `51 xx` sub-commands: `blinking_lights` → `37`, `idle_mode` → `38`, `power_saving` → `39`, `low_power_mode` → `3A`. AC's own KeyboardSDK diagnosis log shows the AZOTH values `idle_mode 2`, `power_saving 0`, `low_power_mode 20`.
+
+- Keyboard `51 37 00 00 <pct>` (the G-Helper generic low-battery command) is refused by the AZOTH with `FF AA`, even while it is awake. On this keyboard, `37` is AC's `blinking_lights`.
+- Keyboard low-battery warning `51 3A 00 00 <pct>`: `12 01` P9 read back 20→30→20. Verified.
+- Keyboard power saving `51 39 00 00 <0/1>`: `12 01` P7 read back 0→1→0. Verified.
+- AZOTH OLED (G-Helper `Azoth`, keyboard-only extra allow-list):
+  - Built-in animation `61 00 00 00 <0..5>`: read back through `21 00` P4, 0→1→0. Verified.
+  - `69 00 00 00 <0/1>` (on/off) and `68 00 00 00 <pct>` (brightness): accepted. There is no readback; left on and at 100 %.
+  - Clock `63 00 ...`: implemented, not hardware-verified yet.
+  - Custom images and banners are uploads, and are deliberately not implemented.
+- AZOTH key remap `51 20 <src> 00 <dst lo hi>` (keyboard key codes): F12→F11→F12 was accepted. The keyboard cannot report bindings, so GearHub records them in `%APPDATA%\GearHub\devstate.txt` and saves with `50 55`.
+- Mouse keyboard-key binding (HID usage codes, G-Helper `KeyboardBindings`): Forward→A (0004)→Forward read back correctly through `12 05`. Verified.
+- DELTA II EQ (`41 03` on, `41 04` table, `41 06` band; read `12 21`), sidetone (`41 11`/`61 11`; read `12 24`, `12 19`) and mic noise reduction (`41 02`/`41 10`; read `41 20`) are allowed for the headset connection only, as exact 2-byte prefixes. `50 40` stays refused even if a device list names it. Not hardware-tested yet (headset off).
+  - AC's 8 EQ bars (125 Hz–16 kHz) are firmware bands 2..9; bands 0 and 1 (32/64 Hz) are kept.
+  - AC's profile and preset curves were taken from `View\6906`.

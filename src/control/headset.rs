@@ -4,8 +4,9 @@
 //!
 //! There is no save command for the headset (settings are kept by the
 //! device). `50 40` is a FACTORY RESET on this device and is blocked by the
-//! allow-list in `control::check_allowed`. EQ / sidetone use `41 xx` / `61 xx`,
-//! which are not on the allow-list, so they are intentionally not implemented.
+//! allow-list in `control::check_allowed`. EQ, sidetone and mic noise
+//! reduction use a few exact `41 xx` / `61 11` commands (G-Helper `AsusHeadset`),
+//! allowed for this device only through [`EXTRA`].
 
 use super::{at, rgb_at, Conn, Rgb, ASUS};
 use crate::hid::{Framing, Target};
@@ -24,6 +25,27 @@ pub const MODE_BREATHING: u8 = 2;
 pub const MODE_STROBING: u8 = 3;
 pub const MODE_COLOR_CYCLE: u8 = 4;
 pub const MODE_RAINBOW: u8 = 5;
+
+/// Extra Delta II commands (exact 2-byte prefixes): mic noise reduction
+/// `41 02`/`41 10` (read `41 20`), EQ on `41 03`, EQ table `41 04`, EQ band
+/// `41 06`, sidetone on `41 11`, sidetone level `61 11`.
+pub const EXTRA: [[u8; 2]; 8] = [[0x41, 0x02], [0x41, 0x03], [0x41, 0x04], [0x41, 0x06], [0x41, 0x10], [0x41, 0x11], [0x41, 0x20], [0x61, 0x11]];
+
+pub const EQ_BANDS: usize = 10;
+pub const MAX_SIDETONE: u8 = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeadsetAudio {
+    /// `12 21` P4 / gains P5..P14 (0..=100, 50 = flat)
+    pub eq_on: bool,
+    pub eq: [u8; EQ_BANDS],
+    /// `12 24` P4 / `12 19` P4 (0..=20)
+    pub sidetone_on: bool,
+    pub sidetone: u8,
+    /// `41 20` P4 / P5 (0..=2)
+    pub nr_on: bool,
+    pub nr: u8,
+}
 
 /// Sleep timer values in minutes (0 = never), as G-Helper offers them.
 pub const SLEEP_MINUTES: [u8; 6] = [2, 3, 5, 10, 15, 0];
@@ -121,7 +143,7 @@ pub struct Headset {
 impl Headset {
     pub fn open(api: &HidApi) -> Result<Headset> {
         let t = [Target { vid: ASUS, pid: PID, usage_page: Some(0xFF00), interface: None, label: "" }];
-        Ok(Headset { conn: Conn::open(api, &t, FRAMING, TIMEOUT, TRIES)? })
+        Ok(Headset { conn: Conn::open(api, &t, FRAMING, TIMEOUT, TRIES)?.with_extra(&EXTRA) })
     }
 
     fn send(&self, p: &[u8]) -> Result<Vec<u8>> {
@@ -166,6 +188,66 @@ impl Headset {
         self.read_power()
     }
 
+    pub fn read_audio(&self) -> Result<HeadsetAudio> {
+        let e = self.send(&[0x12, 0x21])?;
+        let mut eq = [0u8; EQ_BANDS];
+        for (i, g) in eq.iter_mut().enumerate() {
+            *g = at(&e, 5 + i)?.min(100);
+        }
+        let st = self.send(&[0x12, 0x24])?;
+        let lv = self.send(&[0x12, 0x19])?;
+        let nr = self.send(&[0x41, 0x20])?;
+        Ok(HeadsetAudio {
+            eq_on: at(&e, 4)? == 1,
+            eq,
+            sidetone_on: at(&st, 4)? == 1,
+            sidetone: at(&lv, 4)?.min(MAX_SIDETONE),
+            nr_on: at(&nr, 4)? == 1,
+            nr: at(&nr, 5)?.min(2),
+        })
+    }
+
+    pub fn set_eq_on(&self, on: bool) -> Result<HeadsetAudio> {
+        self.send(&[0x41, 0x03, 0x00, 0x00, on as u8])?;
+        self.read_audio()
+    }
+
+    /// Full 10-band table (0..=100 each). Like G-Helper: enable, pause, send
+    /// the table, then every band again (the first table is ignored).
+    pub fn set_eq(&self, gains: [u8; EQ_BANDS]) -> Result<HeadsetAudio> {
+        if gains.iter().any(|g| *g > 100) {
+            bail!("EQ kazanci 0..100 olmali");
+        }
+        self.send(&[0x41, 0x03, 0x00, 0x00, 0x01])?;
+        std::thread::sleep(Duration::from_millis(100));
+        let mut t = vec![0x41, 0x04, 0x00, 0x00];
+        t.extend_from_slice(&gains);
+        self.send(&t)?;
+        for (b, g) in gains.iter().enumerate() {
+            self.send(&[0x41, 0x06, 0x00, 0x00, b as u8, *g])?;
+        }
+        self.read_audio()
+    }
+
+    pub fn set_sidetone(&self, on: bool, level: u8) -> Result<HeadsetAudio> {
+        if level > MAX_SIDETONE {
+            bail!("sidetone {level} gecersiz (0..20)");
+        }
+        self.send(&[0x41, 0x11, 0x00, 0x00, on as u8])?;
+        self.send(&[0x61, 0x11, 0x00, 0x00, level])?;
+        self.read_audio()
+    }
+
+    /// Mic noise reduction, level 0..=2.
+    pub fn set_noise_reduction(&self, on: bool, level: u8) -> Result<HeadsetAudio> {
+        if level > 2 {
+            bail!("gurultu azaltma seviyesi {level} gecersiz (0..2)");
+        }
+        self.send(&[0x41, 0x02, 0x00, 0x00, on as u8])?;
+        self.send(&[0x41, 0x10, 0x00, 0x00, level])?;
+        self.read_audio()
+    }
+
     pub fn set_sleep(&self, minutes: u8) -> Result<HeadsetPower> {
         let cur = self.read_power()?;
         self.send(&energy_packet(minutes, cur.low_battery, cur.prompt)?)?;
@@ -201,7 +283,11 @@ mod tests {
             assert!(p.len() <= 63);
         }
         assert!(check_allowed(&[0x50, 0x40]).is_err());
+        // EQ is only allowed through this device's extra list
         assert!(check_allowed(&[0x41, 0x03, 0, 0, 1]).is_err());
+        assert!(super::super::check_allowed_for(&[0x41, 0x03, 0, 0, 1], &EXTRA).is_ok());
+        assert!(super::super::check_allowed_for(&[0x41, 0x05, 0, 0, 1], &EXTRA).is_err());
+        assert!(super::super::check_allowed_for(&[0x50, 0x40], &EXTRA).is_err());
     }
 
     #[test]

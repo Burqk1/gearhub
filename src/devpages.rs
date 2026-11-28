@@ -64,6 +64,12 @@ impl GearHubApp {
     fn dev_header(&mut self, ui: &mut egui::Ui, title: &str, rog_font: bool, profile: Option<&str>) {
         ui.horizontal(|ui| {
             if rog_font {
+                if let Some((t, size)) = acui::device_view_file("6770", "logo_btn_p").and_then(|p| self.assets.svg_file_mask(ui.ctx(), &p, 48.0)) {
+                    let k = 48.0 / size.x.max(size.y);
+                    let (r, _) = ui.allocate_exact_size(size * k, Sense::hover());
+                    paint_tex(ui.painter(), t, r, Color32::WHITE);
+                    ui.add_space(14.0);
+                }
                 ui.label(RichText::new(title).font(f_rog(24.0)).color(acui::TEXT));
             } else {
                 ui.label(RichText::new("TUF GAMING").font(f_bold(13.0)).color(Color32::from_rgb(0xF5, 0xB8, 0x00)));
@@ -97,10 +103,10 @@ impl GearHubApp {
                 self.dev_header(ui, "ROG AZOTH", true, Some("Default Profile"));
                 tab_strip(ui, &["Tuşlar", "Aydınlatma", "Kontrol Düğmesi", "OLED", "Güç", "Gear Link", "Performans", "Aygıt Yazılımı Güncellemesi"], &mut tab, false);
                 match tab {
-                    0 => self.kb_keys(ui),
+                    0 => self.kb_keys(ui, s),
                     1 => self.kb_lighting(ui, s),
                     2 => self.kb_knob(ui),
-                    3 => self.kb_oled(ui),
+                    3 => self.kb_oled(ui, s),
                     4 => self.kb_power(ui, s),
                     5 => gear_link(ui),
                     6 => {
@@ -216,8 +222,8 @@ impl GearHubApp {
             }
             Dev::Omni => {
                 ui.horizontal(|ui| {
-                    if let Some((t, size)) = self.view_svg(ui, "6770", "aclogo_w", 40.0) {
-                        let k = 40.0 / size.x.max(size.y);
+                    if let Some((t, size)) = acui::device_view_file("6770", "logo_btn_p").and_then(|p| self.assets.svg_file_mask(ui.ctx(), &p, 48.0)) {
+                        let k = 48.0 / size.x.max(size.y);
                         let (r, _) = ui.allocate_exact_size(size * k, Sense::hover());
                         paint_tex(ui.painter(), t, r, Color32::WHITE);
                         ui.add_space(14.0);
@@ -249,8 +255,9 @@ impl GearHubApp {
     /// ROG eye + ROG-font title, profile dropdown (Profile 1..5), kebab, scenario link.
     fn mouse_header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if let Some((t, size)) = acui::device_view_file("6770", "aclogo_w").and_then(|p| self.assets.svg_file(ui.ctx(), &p, 40.0)) {
-                let k = 40.0 / size.x.max(size.y);
+            // ROG eye (AC header), drawn white from the AC logo button shape
+            if let Some((t, size)) = acui::device_view_file("6770", "logo_btn_p").and_then(|p| self.assets.svg_file_mask(ui.ctx(), &p, 48.0)) {
+                let k = 48.0 / size.x.max(size.y);
                 let (r, _) = ui.allocate_exact_size(size * k, Sense::hover());
                 paint_tex(ui.painter(), t, r, Color32::WHITE);
                 ui.add_space(14.0);
@@ -319,7 +326,8 @@ impl GearHubApp {
 
     // ---------------------------------------------------------------- keyboard
 
-    fn kb_keys(&mut self, ui: &mut egui::Ui) {
+    fn kb_keys(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
+        use crate::worker::KbOp;
         self.top_buttons(ui, Dev::Keyboard, &["Sıfırla"]);
         let w = ui.available_width();
         let (area, _) = ui.allocate_exact_size(Vec2::new(w, 450.0), Sense::hover());
@@ -331,7 +339,53 @@ impl GearHubApp {
             None => draw_keyboard_75(ui.painter(), kb_rect),
         }
         let panel = Rect::from_min_size(Pos2::new(area.right() - 422.0, area.top()), Vec2::new(422.0, 417.0));
-        message_panel(ui.painter(), panel, "Lütfen bir tekli tuş seçin ve tuşun ayarlarını düzenleyin.");
+        message_panel(ui.painter(), panel, "");
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink2(Vec2::new(24.0, 22.0))));
+        c.spacing_mut().item_spacing.y = 8.0;
+        label(&mut c, "Tuş ataması", f_semi(16.0), acui::TEXT);
+        let names: Vec<String> = KB_KEYS.iter().map(|k| k.1.to_string()).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let src_i = self.dsel(Dev::Keyboard, "key_src", 0).min(KB_KEYS.len() - 1);
+        label(&mut c, "Tuş", f_reg(13.0), acui::TEXT2);
+        if let Some(i) = ac_combo(&mut c, "kb_src", 360.0, &refs, src_i, true) {
+            self.dset(Dev::Keyboard, "key_src", i);
+        }
+        let src = KB_KEYS[src_i].0;
+        let state = crate::config::devstate();
+        let cur: u16 = state.get(&format!("kb_bind_{src:02X}")).and_then(|v| u16::from_str_radix(v, 16).ok()).unwrap_or(src as u16);
+        let targets: Vec<(u16, String)> = KB_KEYS.iter().map(|k| (k.0 as u16, k.1.to_string())).chain(KB_MEDIA.iter().map(|m| (m.0, m.1.to_string()))).collect();
+        let tnames: Vec<&str> = targets.iter().map(|t| t.1.as_str()).collect();
+        let cur_i = targets.iter().position(|t| t.0 == cur).unwrap_or(0);
+        label(&mut c, "Atanacak işlev", f_reg(13.0), acui::TEXT2);
+        let live = s.kb_cfg.is_some() && s.kb_err.is_empty();
+        if let Some(i) = ac_combo(&mut c, "kb_dst", 360.0, &tnames, cur_i, live) {
+            if i != cur_i {
+                let _ = self.cmd.send(Cmd::Keyboard(KbOp::KeyBind(src, targets[i].0)));
+            }
+        }
+        c.add_space(4.0);
+        if c.add_enabled(live && cur != src as u16, egui::Button::new(RichText::new("Varsayılana döndür").font(f_reg(13.0)))).clicked() {
+            let _ = self.cmd.send(Cmd::Keyboard(KbOp::KeyBind(src, src as u16)));
+        }
+        // list of keys remapped by GearHub (the keyboard cannot report them)
+        let remapped: Vec<(u8, u16)> = state
+            .iter()
+            .filter_map(|(k, v)| Some((u8::from_str_radix(k.strip_prefix("kb_bind_")?, 16).ok()?, u16::from_str_radix(v, 16).ok()?)))
+            .collect();
+        c.add_space(6.0);
+        if remapped.is_empty() {
+            label(&mut c, "Yeniden atanmış tuş yok.", f_reg(12.0), acui::DESC);
+        } else {
+            label(&mut c, "Yeniden atanmış tuşlar:", f_reg(12.0), acui::DESC);
+            for (k, v) in remapped.iter().take(6) {
+                let kn = KB_KEYS.iter().find(|x| x.0 == *k).map_or(format!("0x{k:02X}"), |x| x.1.to_string());
+                let vn = targets.iter().find(|x| x.0 == *v).map_or(format!("0x{v:04X}"), |x| x.1.clone());
+                label(&mut c, &format!("  {kn}  →  {vn}"), f_reg(12.5), acui::TEXT2);
+            }
+        }
+        if !s.kb_err.is_empty() {
+            label(&mut c, &s.kb_err, f_semi(12.0), Color32::from_rgb(0xFF, 0x1F, 0x5A));
+        }
         let y = kb_rect.bottom() + 70.0;
         stripes_at(ui.painter(), Pos2::new(area.left(), y - 5.0), acui::ROG_RED);
         ui.painter().text(Pos2::new(area.left() + 38.0, y + 1.0), Align2::LEFT_CENTER, "Oyun modu tercihi:", f_semi(15.0), acui::TEXT);
@@ -343,6 +397,7 @@ impl GearHubApp {
         let mut f4 = self.flag("kb_altf4", false);
         ac_check(&mut c, "Alt + F4 devre dışı bırak", &mut f4, false);
         self.flags.insert("kb_altf4", f4);
+        ui.label(RichText::new("Tuş atamaları klavyeye anında uygulanır ve kaydedilir. Oyun modu tercihleri henüz önizleme.").font(f_reg(12.0)).color(acui::DESC));
     }
 
     fn kb_knob(&mut self, ui: &mut egui::Ui) {
@@ -379,17 +434,38 @@ impl GearHubApp {
         }
     }
 
-    fn kb_oled(&mut self, ui: &mut egui::Ui) {
+    fn kb_oled(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
+        use crate::worker::KbOp;
         let d = Dev::Keyboard;
-        self.top_buttons(ui, d, &["Sıfırla", "Uygula"]);
+        let live = s.kb_cfg.is_some() && s.kb_err.is_empty();
+        let st = crate::config::devstate();
+        // mirror the keyboard: animation from `21 00`, on/brightness from what GearHub last sent
+        if let Some(a) = s.kb_cfg.as_ref().and_then(|c| c.oled_animation) {
+            self.dset(d, "oled_preset", a as usize);
+        }
+        if let Some(v) = st.get("kb_oled_on") {
+            self.dset_flag(d, "oled_on", v == "1");
+        }
+        self.top_buttons(ui, d, &["Sıfırla"]);
         let w = ui.available_width();
         let (area, _) = ui.allocate_exact_size(Vec2::new(w, 440.0), Sense::hover());
         let lx = area.left() + 50.0;
         // ON toggle + info + sliders icon
         let mut on = self.dflag(d, "oled_on", true);
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(lx, area.top()), Vec2::new(60.0, 26.0))));
-        ac_toggle(&mut c, &mut on, true);
+        if ac_toggle(&mut c, &mut on, live) {
+            let _ = self.cmd.send(Cmd::Keyboard(KbOp::OledOn(on)));
+        }
         self.dset_flag(d, "oled_on", on);
+        // OLED brightness (firmware steps of 25 %)
+        let bv: usize = st.get("kb_oled_bright").and_then(|v| v.parse::<usize>().ok()).map_or(4, |v| (v / 25).min(4));
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(lx, area.top() + 222.0), Vec2::new(290.0, 70.0))));
+        label(&mut c, "OLED parlaklığı", f_reg(13.0), acui::TEXT2);
+        if let Some(i) = dot_slider(&mut c, "oled_bright", &["0", "25", "50", "75", "100"], bv, 290.0, None, true) {
+            if live {
+                let _ = self.cmd.send(Cmd::Keyboard(KbOp::OledBrightness((i * 25) as u8)));
+            }
+        }
         red_badge(ui.painter(), Pos2::new(lx + 76.0, area.top() + 11.0), "i");
         let sc = Pos2::new(lx + 278.0, area.top() + 11.0);
         for (k, kx) in [(-6.0f32, 3.0f32), (0.0, -3.0), (6.0, 2.0)] {
@@ -429,12 +505,14 @@ impl GearHubApp {
                     if resp.clicked() {
                         self.dset(d, "oled_preset", i);
                         self.dset_flag(d, "oled_custom", false);
+                        if live {
+                            let _ = self.cmd.send(Cmd::Keyboard(KbOp::OledAnimation(i as u8)));
+                        }
                     }
                 }
                 c.add_space(30.0);
-                if ac_radio(&mut c, "Özel görüntü/animasyon (Bu resim/animasyon, tüm profillerle otomatik olarak eşitlenecektir.)", custom, false, true) {
-                    self.dset_flag(d, "oled_custom", true);
-                }
+                // custom images are an upload into the keyboard's flash: deliberately not supported
+                let _ = ac_radio(&mut c, "Özel görüntü/animasyon (Bu resim/animasyon, tüm profillerle otomatik olarak eşitlenecektir.)", custom, false, false);
                 c.add_space(10.0);
                 c.horizontal(|ui| {
                     ui.add_space(30.0);
@@ -454,8 +532,20 @@ impl GearHubApp {
                 self.texts.insert("kb_oled_text", t);
             }
             2 => label(&mut c, "Müzik Modu", f_semi(15.0), acui::TEXT),
-            _ => label(&mut c, "Sistem Bilgisi", f_semi(15.0), acui::TEXT),
+            _ => {
+                label(&mut c, "Sistem Bilgisi", f_semi(15.0), acui::TEXT);
+                c.add_space(10.0);
+                if c.add_enabled(live, egui::Button::new(RichText::new("Klavye saatini şimdi eşitle").font(f_reg(13.0)))).clicked() {
+                    let _ = self.cmd.send(Cmd::Keyboard(KbOp::OledTime));
+                }
+            }
         }
+        let note = if live {
+            "OLED açma/kapama, parlaklık, önayar animasyonları ve saat klavyeye anında uygulanır. Özel görüntü, bilgi başlığı ve müzik modu klavye belleğine dosya yüklediği için kapalı."
+        } else {
+            "Klavye ayarları okunuyor..."
+        };
+        ui.label(RichText::new(note).font(f_reg(12.0)).color(acui::DESC));
     }
 
     // ---------------------------------------------------------------- mouse (teal web-view style)
@@ -649,8 +739,9 @@ impl GearHubApp {
         }
         let tc = if manual { acui::TEXT2 } else { Color32::from_rgb(0x66, 0x66, 0x66) };
         p.text(Pos2::new(area.left() + 32.0, my + 52.0), Align2::LEFT_CENTER, "Farenizi kalibre etmek için \"Başlat\" düğmesine tıklayın ve imleç hareket etmeye başlayana kadar farenizi gösterildiği şekilde hareket ettirin.", f_reg(13.5), tc);
-        let ir = Rect::from_min_size(Pos2::new(area.left() + 44.0, my + 78.0), Vec2::new(170.0, 110.0));
-        if let Some((t, s)) = self.view_bmp(ui, "6770", "icn_calibration_l", 340, false) {
+        // AC `.manual .schematic`: 10up.svg, 251x130
+        let ir = Rect::from_min_size(Pos2::new(area.left() + 32.0, my + 74.0), Vec2::new(200.0, 104.0));
+        if let Some((t, s)) = self.view_svg(ui, "6770", "10up", 251.0) {
             paint_fit(ui.painter(), t, s, ir, if manual { Color32::WHITE } else { Color32::from_gray(110) });
         }
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(area.left() + 250.0, my + 112.0), Vec2::new(140.0, 34.0))));
@@ -766,7 +857,7 @@ impl GearHubApp {
                 ui.label(RichText::new("Uyku süresi ve pil uyarısı kulaklığa anında uygulanır.").font(f_reg(12.0)).color(acui::DESC));
             }
             Dev::Keyboard => {
-                ui.label(RichText::new("Uyku süresi klavyeye anında uygulanır. Aydınlatma uyarısı ve güç tasarrufu modu henüz önizleme.").font(f_reg(12.0)).color(acui::DESC));
+                ui.label(RichText::new("Uyku süresi, pil uyarısı ve güç tasarrufu modu klavyeye anında uygulanır.").font(f_reg(12.0)).color(acui::DESC));
             }
             _ => self.preview_note(ui),
         }
@@ -775,6 +866,9 @@ impl GearHubApp {
     // ---------------------------------------------------------------- headset
 
     fn hs_sound(&mut self, ui: &mut egui::Ui, d: Dev) {
+        use crate::worker::HeadsetOp;
+        let audio = self.shared.snap.lock().unwrap().hs_cfg.as_ref().and_then(|c| c.audio);
+        let live = audio.is_some();
         stripe_title(ui, "Ses Optimizasyonu");
         let w = ui.available_width();
         let (area, _) = ui.allocate_exact_size(Vec2::new(w, 500.0), Sense::hover());
@@ -782,15 +876,38 @@ impl GearHubApp {
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(img));
         self.photo(&mut c, "hs_line|delta", img.size());
         let x = area.left() + 360.0;
+        // working copy of the 8 visible bands (headset bands 2..9)
+        let mut g: [u8; 8] = match self.texts.get("hs_eq_edit").map(|t| t.split(',').filter_map(|v| v.parse().ok()).collect::<Vec<u8>>()) {
+            Some(v) if v.len() == 8 => [v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]],
+            _ => audio.map_or([50; 8], |a| [a.eq[2], a.eq[3], a.eq[4], a.eq[5], a.eq[6], a.eq[7], a.eq[8], a.eq[9]]),
+        };
+        let send_eq = |me: &mut Self, g: [u8; 8]| {
+            let mut full = [50u8; 10];
+            if let Some(a) = audio {
+                full[0] = a.eq[0];
+                full[1] = a.eq[1];
+            }
+            full[2..].copy_from_slice(&g);
+            let _ = me.cmd.send(Cmd::Headset(HeadsetOp::Eq(full)));
+        };
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x, area.top()), Vec2::new(760.0, 40.0))).layout(Layout::left_to_right(Align::Center)));
-        let mut pre = self.dsel(d, "preset", 3);
-        if let Some(i) = ac_combo(&mut c, "hs_preset", 595.0, &["İletişim", "Düz", "FPS", "Oyun", "Film", "Müzik", "Yarış", "RPG", "Özelleştir"], pre, true) {
-            pre = i;
+        let pre = self.dsel(d, "preset", 3);
+        if let Some(i) = ac_combo(&mut c, "hs_preset", 595.0, &["İletişim", "Düz", "FPS", "Oyun", "Film", "Müzik", "Yarış", "RPG", "Özelleştir"], pre, live) {
+            self.dset(d, "preset", i);
+            let (on, pg) = HS_PROFILES[i.min(HS_PROFILES.len() - 1)];
+            g = pg;
+            if on {
+                send_eq(self, g);
+            } else {
+                let _ = self.cmd.send(Cmd::Headset(HeadsetOp::EqOn(false)));
+            }
         }
-        self.dset(d, "preset", pre);
         c.add_space(20.0);
-        if ac_button(&mut c, "Sıfırla", true) {
-            self.dset(d, "preset", 3);
+        if ac_button(&mut c, "Sıfırla", live) {
+            self.dset(d, "preset", 1);
+            g = [50; 8];
+            send_eq(self, g);
+            let _ = self.cmd.send(Cmd::Headset(HeadsetOp::EqOn(false)));
         }
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x, area.top() + 62.0), Vec2::new(420.0, 40.0))));
         let mut st = self.dsel(d, "eq_sub", 0);
@@ -801,16 +918,25 @@ impl GearHubApp {
         let bx = Rect::from_min_size(Pos2::new(x, area.top() + 124.0), Vec2::new(760.0, 358.0));
         p.rect_stroke(bx, 4.0, Stroke::new(1.0, Color32::from_rgb(0xE0, 0xE0, 0xE0)), egui::StrokeKind::Inside);
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(bx.min + Vec2::new(50.0, 32.0), Vec2::new(660.0, 34.0))).layout(Layout::left_to_right(Align::Center)));
-        ac_combo(&mut c, "eq_def", 580.0, &["Varsayılan"], 0, false);
+        let eq_names = ["Klasik", "Varsayılan", "Hip hop", "Caz", "Metal", "Rock", "Tekno", "Vokal", "Özelleştir"];
+        let cur_eq = HS_EQ_PRESETS.iter().position(|q| *q == g).unwrap_or(8);
+        if let Some(i) = ac_combo(&mut c, "eq_def", 580.0, &eq_names, cur_eq, live) {
+            if i < HS_EQ_PRESETS.len() {
+                g = HS_EQ_PRESETS[i];
+                send_eq(self, g);
+            }
+        }
         c.add_space(26.0);
-        let mut on = false;
-        ac_toggle(&mut c, &mut on, false);
+        let mut on = audio.map_or(false, |a| a.eq_on);
+        if ac_toggle(&mut c, &mut on, live) {
+            let _ = self.cmd.send(Cmd::Headset(HeadsetOp::EqOn(on)));
+        }
         let bands = ["125", "250", "500", "1K", "2K", "4K", "8K", "16K"];
         let bx0 = bx.left() + 65.0;
         let pitch = 90.0;
-        for (gi, (g, from, to)) in [("Düşük", 0usize, 1usize), ("Orta", 2, 4), ("Yüksek", 5, 7)].iter().enumerate() {
+        for (gi, (gname, from, to)) in [("Düşük", 0usize, 1usize), ("Orta", 2, 4), ("Yüksek", 5, 7)].iter().enumerate() {
             let cx = (bx0 + *from as f32 * pitch + bx0 + *to as f32 * pitch) / 2.0;
-            p.text(Pos2::new(cx, bx.top() + 100.0), Align2::CENTER_CENTER, *g, f_semi(13.0), acui::TEXT);
+            p.text(Pos2::new(cx, bx.top() + 100.0), Align2::CENTER_CENTER, *gname, f_semi(13.0), acui::TEXT);
             if gi < 2 {
                 let sx = bx0 + (*to as f32 + 0.5) * pitch;
                 let mut yy = bx.top() + 88.0;
@@ -822,40 +948,90 @@ impl GearHubApp {
         }
         let (y0, y1) = (bx.top() + 130.0, bx.top() + 300.0);
         p.line_segment([Pos2::new(bx0, (y0 + y1) / 2.0), Pos2::new(bx0 + 7.0 * pitch, (y0 + y1) / 2.0)], Stroke::new(1.0, Color32::from_rgb(0x66, 0x66, 0x66)));
+        let mut released = false;
+        let mut editing = false;
         for (i, f) in bands.iter().enumerate() {
             let cx = bx0 + i as f32 * pitch;
+            let track = Rect::from_min_max(Pos2::new(cx - 16.0, y0 - 8.0), Pos2::new(cx + 16.0, y1 + 8.0));
+            let resp = ui.interact(track, ui.scope_id().with(("hs_eq", i)), if live { Sense::click_and_drag() } else { Sense::hover() });
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if resp.dragged() || resp.clicked() {
+                    let t = ((y1 - pos.y) / (y1 - y0)).clamp(0.0, 1.0);
+                    g[i] = ((t * 100.0 / 2.0).round() * 2.0) as u8;
+                    editing = true;
+                }
+            }
+            if resp.drag_stopped() || resp.clicked() {
+                released = true;
+            }
+            let on_col = if on && live { acui::ROG_RED } else { Color32::from_rgb(0x44, 0x44, 0x44) };
             p.line_segment([Pos2::new(cx, y0), Pos2::new(cx, y1)], Stroke::new(4.0, Color32::from_rgb(0x44, 0x44, 0x44)));
-            let th = Rect::from_center_size(Pos2::new(cx, (y0 + y1) / 2.0), Vec2::new(18.0, 12.0));
-            p.rect_filled(th, 1.0, Color32::from_rgb(0x5A, 0x5A, 0x5A));
+            let ty = y1 - (g[i] as f32 / 100.0) * (y1 - y0);
+            p.line_segment([Pos2::new(cx, (y0 + y1) / 2.0), Pos2::new(cx, ty)], Stroke::new(4.0, on_col));
+            let th = Rect::from_center_size(Pos2::new(cx, ty), Vec2::new(18.0, 12.0));
+            p.rect_filled(th, 1.0, if resp.hovered() || resp.dragged() { Color32::from_rgb(0x8A, 0x8A, 0x8A) } else { Color32::from_rgb(0x5A, 0x5A, 0x5A) });
             for k in [-2.0, 0.0, 2.0] {
                 p.line_segment([Pos2::new(th.left() + 4.0, th.center().y + k), Pos2::new(th.right() - 4.0, th.center().y + k)], Stroke::new(0.8, Color32::from_rgb(0x99, 0x99, 0x99)));
             }
+            if resp.hovered() || resp.dragged() {
+                p.text(Pos2::new(cx, ty - 16.0), Align2::CENTER_CENTER, format!("{}", g[i] as i32 / 2 - 25), f_reg(11.0), acui::TEXT);
+            }
             p.text(Pos2::new(cx, bx.bottom() - 38.0), Align2::CENTER_CENTER, *f, f_semi(13.0), acui::TEXT);
         }
-        self.preview_note(ui);
+        if released {
+            self.dset(d, "preset", 8);
+            send_eq(self, g);
+        }
+        // keep the edited curve on screen until the headset reports it back
+        let matches = audio.map_or(true, |a| a.eq[2..] == g[..]);
+        if editing || released || !matches {
+            self.texts.insert("hs_eq_edit", g.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","));
+        } else {
+            self.texts.remove("hs_eq_edit");
+        }
+        let note = if live {
+            "Ekolayzer kulaklığın kendi donanımında çalışır ve anında uygulanır. Bas güçlendirme, kompresör ve sanal surround AC ses sürücüsü efektleridir; GearHub'da yoktur."
+        } else {
+            "Kulaklık ayarları okunuyor... (kulaklığın açık olduğundan emin olun)"
+        };
+        ui.label(RichText::new(note).font(f_reg(12.0)).color(acui::DESC));
     }
 
     fn hs_mic(&mut self, ui: &mut egui::Ui, d: Dev) {
+        use crate::worker::HeadsetOp;
+        let audio = self.shared.snap.lock().unwrap().hs_cfg.as_ref().and_then(|c| c.audio);
+        let live = audio.is_some();
         self.top_buttons(ui, d, &["Sıfırla"]);
         for (k, t, desc) in [("mic_ng", "Gürültü Geçidi", "Net oyun içi iletişim için gürültüleri filtreleme"), ("mic_pv", "Mükemmel Ses", "Net iletişim sağlamak için vokal sesi artırma")] {
             let kk: &'static str = if k == "mic_ng" { "mic_ng" } else { "mic_pv" };
-            let mut on = self.dflag(d, kk, false);
+            let mut on = false;
             card_row(ui, t, Some(desc), |ui| {
-                ac_toggle(ui, &mut on, true);
+                ac_toggle(ui, &mut on, false);
                 ui.add_space(18.0);
                 let mut v = 0.0;
                 red_slider(ui, kk, &mut v, 200.0, false);
             });
-            self.dset_flag(d, kk, on);
         }
-        let mut aec = self.dflag(d, "mic_aec", false);
-        card_row(ui, "Yankı Engelleme ve Gürültü Azaltma", None, |ui| {
-            chevron_down(ui);
+        let mut nr = audio.map_or(false, |a| a.nr_on);
+        let lvl = audio.map_or(1, |a| a.nr as usize).min(2);
+        let mut toggled = false;
+        let mut new_lvl = None;
+        card_row(ui, "Yankı Engelleme ve Gürültü Azaltma", Some("Kulaklığın kendi mikrofon gürültü azaltması"), |ui| {
+            if let Some(i) = ac_combo(ui, "hs_nr_lvl", 160.0, &["Düşük", "Orta", "Yüksek"], lvl, live && nr) {
+                new_lvl = Some(i);
+            }
             ui.add_space(30.0);
-            ac_toggle(ui, &mut aec, true);
+            toggled = ac_toggle(ui, &mut nr, live);
         });
-        self.dset_flag(d, "mic_aec", aec);
-        self.preview_note(ui);
+        if toggled || new_lvl.is_some() {
+            let _ = self.cmd.send(Cmd::Headset(HeadsetOp::NoiseReduction(nr, new_lvl.unwrap_or(lvl) as u8)));
+        }
+        let note = if live {
+            "Gürültü azaltma kulaklığa anında uygulanır. Gürültü Geçidi ve Mükemmel Ses AC ses sürücüsü efektleridir; GearHub'da yoktur."
+        } else {
+            "Kulaklık ayarları okunuyor... (kulaklığın açık olduğundan emin olun)"
+        };
+        ui.label(RichText::new(note).font(f_reg(12.0)).color(acui::DESC));
     }
 
     fn hs_settings(&mut self, ui: &mut egui::Ui, d: Dev) {
@@ -1027,11 +1203,27 @@ impl GearHubApp {
                 self.dset(d, "sleep", i);
             }
         }
-        let before = self.dsel(d, "sleep", 2);
+        const WARN: [u8; 5] = [10, 20, 30, 40, 50];
+        if let Some(c) = &s.kb_cfg {
+            if let Some(i) = WARN.iter().position(|x| *x == c.low_battery) {
+                self.dset(d, "warn", i);
+            }
+            self.dset_flag(d, "powersave", c.power_saving);
+        }
+        let before = (self.dsel(d, "sleep", 2), self.dsel(d, "warn", 1), self.dflag(d, "powersave", false));
         self.power(ui, d, s.keyboard.as_ref(), &["1 Dakika", "2 Dakika", "3 Dakika", "5 Dakika", "10 Dakika", "Asla"], 2);
-        let after = self.dsel(d, "sleep", 2);
-        if before != after && s.kb_cfg.is_some() {
-            let _ = self.cmd.send(Cmd::Keyboard(crate::worker::KbOp::Sleep(IDS[after.min(5)])));
+        let after = (self.dsel(d, "sleep", 2), self.dsel(d, "warn", 1), self.dflag(d, "powersave", false));
+        if s.kb_cfg.is_some() {
+            use crate::worker::KbOp;
+            if before.0 != after.0 {
+                let _ = self.cmd.send(Cmd::Keyboard(KbOp::Sleep(IDS[after.0.min(5)])));
+            }
+            if before.1 != after.1 {
+                let _ = self.cmd.send(Cmd::Keyboard(KbOp::LowBattery(WARN[after.1.min(4)])));
+            }
+            if before.2 != after.2 {
+                let _ = self.cmd.send(Cmd::Keyboard(KbOp::PowerSaving(after.2)));
+            }
         }
     }
 
@@ -1205,7 +1397,7 @@ impl GearHubApp {
         };
         let live_label = |name: &str| -> String {
             bind_of(name)
-                .and_then(|(_, a)| ACTIONS.iter().chain(crate::control::mouse::MEDIA.iter()).find(|x| x.0 == a).map(|x| x.1.to_string()))
+                .and_then(|(_, a)| ACTIONS.iter().chain(crate::control::mouse::MEDIA.iter()).chain(crate::control::mouse::KEYS.iter()).find(|x| x.0 == a).map(|x| x.1.to_string()))
                 .unwrap_or_else(|| name.to_string())
         };
         let part_rect = |b: [f32; 4]| Rect::from_min_size(mbox.min + Vec2::new(b[0], b[1]) * k, Vec2::new(b[2], b[3]) * k);
@@ -1288,6 +1480,23 @@ impl GearHubApp {
                         child.add_space(6.0);
                         child.label(RichText::new("Atama fareye anında uygulanır ve kaydedilir.").font(f_reg(12.0)).color(acui::DESC));
                     }
+                    (1, Some((src, cur_act))) => {
+                        use crate::control::mouse::KEYS;
+                        let mut names: Vec<&str> = vec!["Bir klavye tuşu seçin"];
+                        names.extend(KEYS.iter().map(|m| m.1));
+                        let cur = KEYS.iter().position(|m| m.0 == cur_act).map_or(0, |i| i + 1);
+                        if let Some(i) = ac_combo(&mut child, "btn_key", panel.width() - 48.0, &names, cur, true) {
+                            if i > 0 && i != cur {
+                                let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::Bind(src, KEYS[i - 1].0)));
+                            }
+                        }
+                        child.add_space(10.0);
+                        if child.add(egui::Button::new(RichText::new("Varsayılana döndür").font(f_reg(13.0)))).clicked() && cur_act != src {
+                            let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::Bind(src, src)));
+                        }
+                        child.add_space(6.0);
+                        child.label(RichText::new("Atama fareye anında uygulanır ve kaydedilir.").font(f_reg(12.0)).color(acui::DESC));
+                    }
                     (3, Some((src, cur_act))) => {
                         use crate::control::mouse::MEDIA;
                         let mut names: Vec<&str> = vec!["Bir multimedya işlevi seçin"];
@@ -1309,7 +1518,7 @@ impl GearHubApp {
                         let cur = opts.iter().position(|o| *o == name).unwrap_or(0);
                         ac_combo(&mut child, "btn_fn", panel.width() - 48.0, opts, cur, false);
                         child.add_space(10.0);
-                        let msg = if live_bind.is_none() { "Fare ayarları okunuyor..." } else { "Bu kategori henüz önizleme; fare ve multimedya işlevleri atanabiliyor." };
+                        let msg = if live_bind.is_none() { "Fare ayarları okunuyor..." } else { "Makro atama fare belleğine kayıt yazdığı için kapalı; fare, klavye ve multimedya işlevleri atanabiliyor." };
                         child.label(RichText::new(msg).font(f_reg(12.0)).color(acui::DESC));
                     }
                 }
@@ -1353,10 +1562,30 @@ impl GearHubApp {
                 });
                 let mut o = false;
                 expander_row(ui, "Bağlantı Önceliği (sadece RF 2,4GHz modu)", None, &mut o);
-                let mut st = false;
-                card_row(ui, "Yan Ses", None, |ui| {
-                    ac_toggle(ui, &mut st, false);
+                let audio = self.shared.snap.lock().unwrap().hs_cfg.as_ref().and_then(|c| c.audio);
+                let live = audio.is_some();
+                let mut st = audio.map_or(false, |a| a.sidetone_on);
+                let cur = audio.map_or(0, |a| a.sidetone);
+                let key = "hs_sidetone_edit";
+                let mut v = self.texts.get(key).and_then(|t| t.parse::<f32>().ok()).unwrap_or(cur as f32 / crate::control::headset::MAX_SIDETONE as f32);
+                let mut toggled = false;
+                let mut changed = false;
+                card_row(ui, "Yan Ses", Some("Kendi sesinizi kulaklıkta duyma (sidetone)"), |ui| {
+                    changed = red_slider(ui, key, &mut v, 200.0, live && st);
+                    ui.add_space(18.0);
+                    toggled = ac_toggle(ui, &mut st, live);
                 });
+                let lv = (v * crate::control::headset::MAX_SIDETONE as f32).round() as u8;
+                let down = ui.input(|i| i.pointer.any_down());
+                if changed {
+                    self.texts.insert(key, v.to_string());
+                }
+                let released = !changed && !down && self.texts.contains_key(key);
+                if toggled || released {
+                    self.texts.remove(key);
+                    let _ = self.cmd.send(Cmd::Headset(crate::worker::HeadsetOp::Sidetone(st, lv)));
+                }
+                let _ = cur;
             }
             _ => {
                 ui.columns(2, |c| {
@@ -1371,8 +1600,10 @@ impl GearHubApp {
                 });
             }
         }
-        if sub != 2 {
+        if sub == 0 {
             self.preview_note(ui);
+        } else if sub == 1 {
+            ui.label(RichText::new("Yan ses kulaklığa anında uygulanır. Sesli komut dili ve bağlantı önceliği henüz önizleme.").font(f_reg(12.0)).color(acui::DESC));
         }
     }
 
@@ -1622,3 +1853,54 @@ fn chevron_down(ui: &mut egui::Ui) {
     let c = r.center();
     ui.painter().add(Shape::line(vec![c + Vec2::new(-8.0, -4.0), c + Vec2::new(0.0, 4.0), c + Vec2::new(8.0, -4.0)], Stroke::new(1.3, acui::TEXT)));
 }
+
+
+/// AC DELTA II sound profiles (View\6906 defaults): (EQ on, bands 125 Hz..16 kHz).
+const HS_PROFILES: [(bool, [u8; 8]); 9] = [
+    (false, [50, 50, 50, 50, 50, 50, 50, 50]),
+    (false, [50, 50, 50, 50, 50, 50, 50, 50]),
+    (true, [50, 36, 36, 56, 70, 86, 70, 58]),
+    (false, [50, 50, 50, 50, 50, 50, 50, 50]),
+    (false, [50, 50, 50, 50, 50, 50, 50, 50]),
+    (false, [50, 50, 50, 50, 50, 50, 50, 50]),
+    (true, [76, 50, 64, 64, 50, 50, 26, 6]),
+    (true, [50, 50, 50, 50, 50, 50, 50, 50]),
+    (false, [50, 50, 50, 50, 50, 50, 50, 50]),
+];
+
+/// AC equalizer presets (Klasik, Varsayılan, Hip hop, Caz, Metal, Rock, Tekno, Vokal).
+const HS_EQ_PRESETS: [[u8; 8]; 8] = [
+    [100, 100, 50, 50, 50, 50, 66, 66],
+    [50, 50, 50, 50, 50, 50, 50, 50],
+    [90, 58, 40, 40, 50, 50, 82, 82],
+    [50, 74, 74, 74, 50, 66, 82, 82],
+    [50, 50, 50, 50, 74, 50, 74, 58],
+    [66, 74, 40, 40, 50, 50, 82, 82],
+    [82, 40, 40, 32, 50, 50, 90, 90],
+    [66, 58, 50, 50, 50, 50, 32, 8],
+];
+
+/// AZOTH key codes (G-Helper `AuraKeyboardLayouts.Keys`) with Turkish-Q legends.
+const KB_KEYS: &[(u8, &str)] = &[
+    (0x6E, "Esc"), (0x70, "F1"), (0x71, "F2"), (0x72, "F3"), (0x73, "F4"), (0x74, "F5"), (0x75, "F6"),
+    (0x76, "F7"), (0x77, "F8"), (0x78, "F9"), (0x79, "F10"), (0x7A, "F11"), (0x7B, "F12"),
+    (0x01, "\""), (0x02, "1"), (0x03, "2"), (0x04, "3"), (0x05, "4"), (0x06, "5"), (0x07, "6"), (0x08, "7"),
+    (0x09, "8"), (0x0A, "9"), (0x0B, "0"), (0x0C, "*"), (0x0D, "-"), (0x0F, "Geri al (Backspace)"),
+    (0x10, "Tab"), (0x11, "Q"), (0x12, "W"), (0x13, "E"), (0x14, "R"), (0x15, "T"), (0x16, "Y"), (0x17, "U"),
+    (0x18, "I"), (0x19, "O"), (0x1A, "P"), (0x1B, "Ğ"), (0x1C, "Ü"), (0x2B, "Enter"),
+    (0x1E, "Caps Lock"), (0x1F, "A"), (0x20, "S"), (0x21, "D"), (0x22, "F"), (0x23, "G"), (0x24, "H"),
+    (0x25, "J"), (0x26, "K"), (0x27, "L"), (0x28, "Ş"), (0x29, "İ"), (0x2A, ","),
+    (0x2C, "Sol Shift"), (0x2D, "<"), (0x2E, "Z"), (0x2F, "X"), (0x30, "C"), (0x31, "V"), (0x32, "B"),
+    (0x33, "N"), (0x34, "M"), (0x35, "Ö"), (0x36, "Ç"), (0x37, "."), (0x39, "Sağ Shift"),
+    (0x3A, "Sol Ctrl"), (0x3B, "Sol Win"), (0x3C, "Sol Alt"), (0x3D, "Boşluk"), (0x3E, "Alt Gr"),
+    (0x41, "Menü"), (0x40, "Sağ Ctrl"),
+    (0x7C, "Print Screen"), (0x7D, "Scroll Lock"), (0x7E, "Pause"),
+    (0x4B, "Insert"), (0x50, "Home"), (0x55, "Page Up"), (0x4C, "Delete"), (0x51, "End"), (0x56, "Page Down"),
+    (0x53, "Yukarı ok"), (0x4F, "Sol ok"), (0x54, "Aşağı ok"), (0x59, "Sağ ok"),
+];
+
+/// Multimedia targets for keyboard keys (G-Helper `MultimediaTargets`).
+const KB_MEDIA: &[(u16, &str)] = &[
+    (0xB7, "Oynat/Duraklat"), (0xB6, "Durdur"), (0xB5, "Sonraki parça"), (0xB4, "Önceki parça"),
+    (0xB8, "Sesi Kapat"), (0xBB, "Ses düzeyi arttır"), (0xBC, "Ses düzeyi azalt"),
+];

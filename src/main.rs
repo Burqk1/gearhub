@@ -66,6 +66,33 @@ fn main() {
                         println!("once: {:?}", h.read_power()?);
                         println!("geri okunan: {:?}", h.set_sleep(m)?);
                     }
+                    Some("audio") => println!("{:?}", h.read_audio()?),
+                    Some("eqon") => {
+                        let on = a.get(3).map(String::as_str) == Some("on");
+                        println!("once: {:?}", h.read_audio()?);
+                        println!("geri okunan: {:?}", h.set_eq_on(on)?);
+                    }
+                    Some("eq") => {
+                        // hs eq g0 .. g9
+                        let mut g = [0u8; 10];
+                        for (i, x) in g.iter_mut().enumerate() {
+                            *x = a.get(3 + i).ok_or_else(|| anyhow::anyhow!("10 kazanc gerekli"))?.parse()?;
+                        }
+                        println!("once: {:?}", h.read_audio()?);
+                        println!("geri okunan: {:?}", h.set_eq(g)?);
+                    }
+                    Some("sidetone") => {
+                        let on = a.get(3).map(String::as_str) == Some("on");
+                        let lv: u8 = a.get(4).map(|x| x.parse()).transpose()?.unwrap_or(0);
+                        println!("once: {:?}", h.read_audio()?);
+                        println!("geri okunan: {:?}", h.set_sidetone(on, lv)?);
+                    }
+                    Some("nr") => {
+                        let on = a.get(3).map(String::as_str) == Some("on");
+                        let lv: u8 = a.get(4).map(|x| x.parse()).transpose()?.unwrap_or(0);
+                        println!("once: {:?}", h.read_audio()?);
+                        println!("geri okunan: {:?}", h.set_noise_reduction(on, lv)?);
+                    }
                     Some("lowbat") => {
                         let v: u8 = a.get(3).ok_or_else(|| anyhow::anyhow!("yuzde gerekli"))?.parse()?;
                         println!("once: {:?}", h.read_power()?);
@@ -96,6 +123,44 @@ fn main() {
                         println!("guc (pil, uyku id, sarj): {:?}", k.read_power()?);
                     }
                     Some("raw") => {
+                        for q in [[0x12u8, 0x00], [0x12, 0x01]] {
+                            println!("{}: {}", hid::hex(&q), hid::hex(&k.raw(&q)?));
+                        }
+                    }
+                    Some("psave") => {
+                        let on = a.get(3).map(String::as_str) == Some("on");
+                        println!("once: {}", k.read_power_saving()?);
+                        println!("geri okunan: {}", k.set_power_saving(on)?);
+                    }
+                    Some("anim") => {
+                        println!("once: {}", k.read_oled_animation()?);
+                        if let Some(v) = a.get(3) {
+                            println!("geri okunan: {}", k.set_oled_animation(v.parse()?)?);
+                        }
+                    }
+                    Some("oled") => {
+                        let on = a.get(3).map(String::as_str) != Some("off");
+                        k.set_oled_on(on)?;
+                        println!("OLED {}: tamam", if on { "acik" } else { "kapali" });
+                    }
+                    Some("oledbright") => {
+                        let v: u8 = a.get(3).ok_or_else(|| anyhow::anyhow!("yuzde gerekli"))?.parse()?;
+                        k.set_oled_brightness(v)?;
+                        println!("OLED parlaklik {v}: tamam");
+                    }
+                    Some("bind") => {
+                        let src = u8::from_str_radix(a.get(3).ok_or_else(|| anyhow::anyhow!("kaynak gerekli"))?, 16)?;
+                        let dst = u16::from_str_radix(a.get(4).ok_or_else(|| anyhow::anyhow!("hedef gerekli"))?, 16)?;
+                        k.set_key_binding(src, dst)?;
+                        println!("tus 0x{src:02X} -> 0x{dst:04X}: tamam");
+                    }
+                    Some("send") => {
+                        // kb send <hex bytes...> (allow-list enforced in the connection)
+                        let bytes: Vec<u8> = a[3..].iter().map(|x| u8::from_str_radix(x, 16)).collect::<std::result::Result<_, _>>()?;
+                        match k.raw(&bytes) {
+                            Ok(r) => println!("cevap: {}", hid::hex(&r)),
+                            Err(e) => println!("hata: {e:#}"),
+                        }
                         for q in [[0x12u8, 0x00], [0x12, 0x01]] {
                             println!("{}: {}", hid::hex(&q), hid::hex(&k.raw(&q)?));
                         }

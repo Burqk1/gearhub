@@ -33,6 +33,14 @@ pub const FX_RAIN_DROP: u8 = 9;
 /// `12 00` P9 reports this while the host drives the LEDs directly.
 pub const FX_DIRECT_REPORTED: u8 = 0xF1;
 
+/// Extra AZOTH-only commands (G-Helper `Azoth`): OLED animation `61 00`,
+/// brightness `68 00`, on/off `69 00`, clock `63 00`, animation read `21 00`.
+/// Custom OLED images/banners (uploads) are deliberately not included.
+pub const EXTRA: [[u8; 2]; 5] = [[0x61, 0x00], [0x63, 0x00], [0x68, 0x00], [0x69, 0x00], [0x21, 0x00]];
+
+/// Built-in OLED animations selectable with `61 00 00 00 <i>`.
+pub const OLED_ANIMATIONS: u8 = 6;
+
 /// Sleep ids for `51 38`: 0..4 = 1/2/3/5/10 min, 0xFF = never.
 pub const SLEEP_IDS: [u8; 6] = [0, 1, 2, 3, 4, 0xFF];
 
@@ -169,6 +177,23 @@ pub fn sleep_packet(id: u8) -> Result<Vec<u8>> {
     Ok(vec![0x51, 0x38, 0x00, 0x00, id])
 }
 
+/// `51 3A 00 00 <pct>` - low-battery warning 0 (off) or 10..50 %.
+pub fn low_battery_packet(pct: u8) -> Result<Vec<u8>> {
+    if pct > 50 || pct % 10 != 0 {
+        bail!("dusuk pil esigi {pct} gecersiz (0,10..50)");
+    }
+    Ok(vec![0x51, 0x3A, 0x00, 0x00, pct])
+}
+
+/// `51 20 <src> 00 <dst lo> <dst hi>`.
+pub fn key_binding_packet(src: u8, dst: u16) -> Result<Vec<u8>> {
+    if src == 0 || dst == 0 {
+        bail!("tus kodu 0 gecersiz");
+    }
+    let [dl, dh] = dst.to_le_bytes();
+    Ok(vec![0x51, 0x20, src, 0x00, dl, dh])
+}
+
 /// `51 00 00 00 <p>` - profile 0..=5.
 pub fn profile_packet(p: u8) -> Result<Vec<u8>> {
     if p >= PROFILES {
@@ -207,7 +232,7 @@ pub struct Keyboard {
 impl Keyboard {
     pub fn open(api: &HidApi) -> Result<Keyboard> {
         let t = [Target { vid: ASUS, pid: PID, usage_page: Some(0xFF00), interface: None, label: "" }];
-        Ok(Keyboard { conn: Conn::open(api, &t, FRAMING, TIMEOUT, TRIES)? })
+        Ok(Keyboard { conn: Conn::open(api, &t, FRAMING, TIMEOUT, TRIES)?.with_extra(&EXTRA) })
     }
 
     fn send(&self, p: &[u8]) -> Result<Vec<u8>> {
@@ -245,18 +270,62 @@ impl Keyboard {
         self.send(&save_lighting_packet()).map(|_| ())
     }
 
-    /// Low-battery lighting warning % from `12 01` P9 (20 matched AC; verify by write test).
+    /// Low-battery lighting warning % from `12 01` P9.
     pub fn read_low_battery(&self) -> Result<u8> {
-        super::at(&self.send(&[0x12, 0x01])?, 9)
+        at(&self.send(&[0x12, 0x01])?, 9)
     }
 
-    /// `51 37 00 00 <pct>`; returns P9 read back.
+    /// `51 3A 00 00 <pct>` (AC `low_power_mode`); returns P9 read back.
+    /// Verified 20 -> 30 -> 20. (`51 37` = `blinking_lights` is refused here.)
     pub fn set_low_battery(&self, pct: u8) -> Result<u8> {
-        if pct > 50 || pct % 10 != 0 {
-            anyhow::bail!("dusuk pil esigi {pct} gecersiz (0,10..50)");
-        }
-        self.send(&[0x51, 0x37, 0x00, 0x00, pct])?;
+        self.send(&low_battery_packet(pct)?)?;
         self.read_low_battery()
+    }
+
+    /// Power-saving mode from `12 01` P7.
+    pub fn read_power_saving(&self) -> Result<bool> {
+        Ok(at(&self.send(&[0x12, 0x01])?, 7)? != 0)
+    }
+
+    /// `51 39 00 00 <0/1>` (AC `power_saving`); verified 0 -> 1 -> 0 at P7.
+    pub fn set_power_saving(&self, on: bool) -> Result<bool> {
+        self.send(&[0x51, 0x39, 0x00, 0x00, on as u8])?;
+        self.read_power_saving()
+    }
+
+    /// Remap one key (`51 20 <src> 00 <dst lo> <dst hi>`, keyboard key codes,
+    /// `dst == src` restores it). The keyboard cannot report bindings back.
+    pub fn set_key_binding(&self, src: u8, dst: u16) -> Result<()> {
+        self.send(&key_binding_packet(src, dst)?).map(|_| ())
+    }
+
+    pub fn set_oled_on(&self, on: bool) -> Result<()> {
+        self.send(&[0x69, 0x00, 0x00, 0x00, on as u8]).map(|_| ())
+    }
+
+    /// 0..=100 (firmware rounds up to 25 steps).
+    pub fn set_oled_brightness(&self, pct: u8) -> Result<()> {
+        self.send(&[0x68, 0x00, 0x00, 0x00, pct.min(100)]).map(|_| ())
+    }
+
+    /// Built-in animation 0..=5.
+    pub fn set_oled_animation(&self, i: u8) -> Result<u8> {
+        if i >= OLED_ANIMATIONS {
+            bail!("OLED animasyonu {i} gecersiz (0..5)");
+        }
+        self.send(&[0x61, 0x00, 0x00, 0x00, i])?;
+        self.read_oled_animation()
+    }
+
+    /// `21 00` P4 = current built-in animation.
+    pub fn read_oled_animation(&self) -> Result<u8> {
+        at(&self.send(&[0x21, 0x00])?, 4)
+    }
+
+    /// `63 00 00 00 <fmt> <year lo hi> <mon> <day> <h> <m>` (fmt 0 = 24 h).
+    pub fn set_oled_time(&self, year: u16, mon: u8, day: u8, h: u8, m: u8) -> Result<()> {
+        let [yl, yh] = year.to_le_bytes();
+        self.send(&[0x63, 0x00, 0x00, 0x00, 0, yl, yh, mon, day, h, m]).map(|_| ())
     }
 
     /// Returns the sleep id read back from `12 01` P6.
@@ -345,7 +414,7 @@ mod tests {
 
     #[test]
     fn all_builders_allowed_and_fit() {
-        let mut all = vec![save_lighting_packet(), sleep_packet(0).unwrap(), profile_packet(0).unwrap()];
+        let mut all = vec![save_lighting_packet(), sleep_packet(0).unwrap(), profile_packet(0).unwrap(), low_battery_packet(30).unwrap(), key_binding_packet(0x1F, 0x20).unwrap()];
         for m in 0..=FX_RAIN_DROP {
             all.extend(effect_packets(&Effect::simple(m, Speed::Normal, 100, RED)).unwrap());
         }
