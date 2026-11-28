@@ -76,3 +76,15 @@ Every read and write returns `FF AA` while the mouse sleeps, which happens after
 GearHub (v0.7.2) uses these setters in the mouse Performans/Aydınlatma tabs and the profile dropdown. Every change is followed by `50 03`.
 
 Still unverified (UI preview only): lift-off distance, button remapping, sleep timer, low-battery light warning, debounce. Also unverified: the keyboard and headset setters.
+
+## Hardware verification log: DELTA II setters (2026-11-28)
+
+| Setter | Result |
+|---|---|
+| Sleep timer (energy packet) | 5→10→5 min read back correctly. Low-battery 20 % and voice prompt were preserved. |
+| Light on/off | off→on→off OK. The mode reads 0 while the light is off; on the next "on" it comes back as 5 (rainbow). |
+| Lighting mode/colour | rainbow→static red→rainbow OK (brightness 50) |
+
+GearHub v0.7.3 uses these in the headset Aydınlatma and Güç tabs.
+
+AZOTH (via OMNI): not tested yet, because the keyboard was asleep and every `12 01` returned `FF AA`. While the keyboard sleeps, `12 00` is answered by the receiver with an almost empty frame (P4=08, P6=07, the rest 00). In that case `parse_state` correctly rejects profile 0. AC's saved effect for the current profile (`ProgramData\ASUS\ArmourySDK\Keyboard\ROG AZOTH\<serial>\EffectInfomation_Profile6.xml`) is wave (id 4), brightness 50, speed 1, with the default 7-stop gradient. Use it to restore the keyboard after effect tests.

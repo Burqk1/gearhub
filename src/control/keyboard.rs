@@ -214,6 +214,11 @@ impl Keyboard {
         self.conn.send(p, 2)
     }
 
+    /// Raw read for diagnostics (allow-listed `12 xx` only).
+    pub fn raw(&self, p: &[u8]) -> Result<Vec<u8>> {
+        self.send(p)
+    }
+
     pub fn read_state(&self) -> Result<KbState> {
         parse_state(&self.send(&[0x12, 0x00])?)
     }

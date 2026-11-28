@@ -20,6 +20,39 @@ pub enum Cmd {
     Fast(bool),
     /// Mouse write (hardware-verified setters only), followed by a read-back.
     Mouse(MouseOp),
+    /// Headset write (verified on DELTA II), followed by a read-back.
+    Headset(HeadsetOp),
+}
+
+#[derive(Clone, Debug)]
+pub enum HeadsetOp {
+    Read,
+    LightOn(bool),
+    Lighting(u8, u8, crate::control::Rgb),
+    Sleep(u8),
+}
+
+#[derive(Clone, Debug)]
+pub struct HeadsetCfg {
+    pub lighting: crate::control::headset::HeadsetLighting,
+    pub power: crate::control::headset::HeadsetPower,
+}
+
+fn headset_op(api: &hidapi::HidApi, op: &HeadsetOp) -> anyhow::Result<HeadsetCfg> {
+    let h = crate::control::headset::Headset::open(api)?;
+    match op {
+        HeadsetOp::Read => {}
+        HeadsetOp::LightOn(on) => {
+            h.set_light_on(*on)?;
+        }
+        HeadsetOp::Lighting(mode, bright, rgb) => {
+            h.set_lighting(*mode, *bright, *rgb)?;
+        }
+        HeadsetOp::Sleep(m) => {
+            h.set_sleep(*m)?;
+        }
+    }
+    Ok(HeadsetCfg { lighting: h.read_lighting()?, power: h.read_power()? })
 }
 
 /// Mouse operations exposed to the UI. Each one was verified on the
@@ -167,6 +200,8 @@ pub struct Snapshot {
     pub mouse_cfg: Option<crate::control::mouse::MouseSettings>,
     /// Last mouse error ("uykuda" etc.), empty when fine.
     pub mouse_err: String,
+    pub hs_cfg: Option<HeadsetCfg>,
+    pub hs_err: String,
     pub updated: Option<Instant>,
 }
 
@@ -238,6 +273,24 @@ pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
             Ok(Cmd::Fast(f)) => {
                 fast = f;
                 force_battery = f;
+            }
+            Ok(Cmd::Headset(op)) => {
+                let _ = api.refresh_devices();
+                match headset_op(&api, &op) {
+                    Ok(c) => {
+                        snap.hs_cfg = Some(c);
+                        snap.hs_err.clear();
+                    }
+                    Err(e) => {
+                        snap.hs_err = if crate::control::is_nak(&e) {
+                            "Kulaklık uykuda veya kapalı.".into()
+                        } else {
+                            format!("{e:#}")
+                        };
+                    }
+                }
+                shared.publish(&snap);
+                continue;
             }
             Ok(Cmd::Mouse(op)) => {
                 let _ = api.refresh_devices();

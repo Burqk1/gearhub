@@ -638,14 +638,17 @@ pub fn side_panel(ui: &mut egui::Ui, title: &str, width: f32, body: impl FnOnce(
         .stroke(Stroke::new(1.0, BORDER))
         .inner_margin(egui::Margin::symmetric(22, 18))
         .show(ui, |ui| {
-            ui.set_width(width - 44.0);
-            ui.set_min_height(420.0);
-            ui.label(egui::RichText::new(title).font(f_semi(17.0)).color(TEXT));
-            ui.add_space(8.0);
-            let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(1.0, DIVIDER));
-            ui.add_space(14.0);
-            body(ui);
+            // Frame inherits the parent's (horizontal) layout; force a column.
+            ui.vertical(|ui| {
+                ui.set_width(width - 44.0);
+                ui.set_min_height(420.0);
+                ui.label(egui::RichText::new(title).font(f_semi(17.0)).color(TEXT));
+                ui.add_space(8.0);
+                let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(1.0, DIVIDER));
+                ui.add_space(14.0);
+                body(ui);
+            });
         });
 }
 

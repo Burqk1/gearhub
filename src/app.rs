@@ -103,6 +103,7 @@ pub struct GearHubApp {
     titlebar_done: bool,
     /// a mouse settings read was requested for the current visit of the mouse page
     mouse_req: bool,
+    hs_req: bool,
 }
 
 #[path = "acpages.rs"]
@@ -552,6 +553,7 @@ impl GearHubApp {
             game_art: HashMap::new(),
             titlebar_done: false,
             mouse_req: false,
+            hs_req: false,
         }
     }
 

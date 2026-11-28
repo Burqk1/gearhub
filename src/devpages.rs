@@ -135,14 +135,18 @@ impl GearHubApp {
                 }
             }
             Dev::Headset => {
+                if !self.hs_req {
+                    self.hs_req = true;
+                    let _ = self.cmd.send(Cmd::Headset(crate::worker::HeadsetOp::Read));
+                }
                 self.dev_header(ui, "ROG DELTA II", true, Some("Default Profile"));
                 tab_strip(ui, &["Ses", "Mikrofon", "Ayarlar", "Aydınlatma", "Güç", "Gear Link", "Aygıt Yazılımı Güncellemesi"], &mut tab, false);
                 match tab {
                     0 => self.hs_sound(ui, d),
                     1 => self.hs_mic(ui, d),
                     2 => self.hs_settings(ui, d),
-                    3 => self.lighting(ui, d, HS_FX, false),
-                    4 => self.power(ui, d, s.headset.as_ref(), &["2 Dakika", "3 Dakika", "5 Dakika", "10 Dakika", "15 Dakika", "Asla"], 2),
+                    3 => self.hs_lighting(ui, s),
+                    4 => self.hs_power(ui, s),
                     5 => gear_link(ui),
                     _ => firmware_tab(ui),
                 }
@@ -740,7 +744,11 @@ impl GearHubApp {
             });
             self.dset_flag(d, "powersave", ps);
         }
-        self.preview_note(ui);
+        if d != Dev::Headset {
+            self.preview_note(ui);
+        } else {
+            ui.label(RichText::new("Uyku süresi kulaklığa anında uygulanır.").font(f_reg(12.0)).color(acui::DESC));
+        }
     }
 
     // ---------------------------------------------------------------- headset
@@ -883,7 +891,7 @@ impl GearHubApp {
         let sel = self.dsel(d, "fx", 0).min(fx.len() - 1);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
-                ui.set_width((ui.available_width() - 400.0).max(600.0));
+                ui.set_width((ui.available_width() - 410.0).clamp(600.0, 640.0));
                 if let Some(i) = effect_grid(ui, &mut self.assets, fx, Some(sel), 5, acui::ROG_RED, enabled) {
                     self.dset(d, "fx", i);
                 }
@@ -952,8 +960,74 @@ impl GearHubApp {
         self.dset_flag(d, "light_on", on);
         ui.add_space(14.0);
         self.fx_with_panel(ui, d, fx, on, color_opts);
-        if d != Dev::Mouse {
+        if d != Dev::Mouse && d != Dev::Headset {
             self.preview_note(ui);
+        }
+    }
+
+    /// Headset lighting (DELTA II): on/off + effect/colour/brightness written live.
+    fn hs_lighting(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
+        use crate::control::Rgb;
+        use crate::worker::HeadsetOp;
+        let d = Dev::Headset;
+        // HS_FX order -> firmware mode (255 = Aura Sync, not sent)
+        const MODES: [u8; 6] = [1, 2, 3, 4, 5, 255];
+        const COLS: [(u8, u8, u8); 7] = [(255, 0, 255), (0, 0, 255), (0, 255, 255), (0, 255, 0), (255, 255, 0), (255, 128, 0), (255, 0, 0)];
+        if !s.hs_err.is_empty() {
+            ui.label(RichText::new(&s.hs_err).font(f_semi(13.0)).color(Color32::from_rgb(0xFF, 0x1F, 0x5A)));
+        }
+        if let Some(c) = &s.hs_cfg {
+            let l = c.lighting;
+            let k = self.dkey(d, "fx");
+            if !self.sel.contains_key(k) {
+                if let Some(i) = MODES.iter().position(|m| *m == l.mode) {
+                    self.dset(d, "fx", i);
+                } else {
+                    self.dset(d, "fx", 4);
+                }
+                self.dset(d, "bright", ((l.brightness as usize + 12) / 25).min(4));
+                if let Some(ci) = COLS.iter().position(|c| *c == (l.rgb.r, l.rgb.g, l.rgb.b)) {
+                    self.dset(d, "color", ci);
+                }
+            }
+            // the on/off switch always mirrors the headset
+            self.dset_flag(d, "light_on", l.on);
+        }
+        let state = |me: &mut Self| (me.dsel(d, "fx", 4), me.dsel(d, "color", 6), me.dsel(d, "bright", 2), me.dflag(d, "light_on", false));
+        let before = state(self);
+        self.lighting(ui, d, HS_FX, true);
+        let after = state(self);
+        if before != after && s.hs_cfg.is_some() {
+            if before.3 != after.3 {
+                let _ = self.cmd.send(Cmd::Headset(HeadsetOp::LightOn(after.3)));
+            } else if after.3 {
+                let mode = MODES[after.0.min(MODES.len() - 1)];
+                if mode != 255 {
+                    let (r, g, b) = COLS[after.1.min(6)];
+                    let _ = self.cmd.send(Cmd::Headset(HeadsetOp::Lighting(mode, (after.2.min(4) * 25) as u8, Rgb::new(r, g, b))));
+                }
+            }
+        }
+        ui.label(RichText::new(if s.hs_cfg.is_some() { "Aydınlatma değişiklikleri kulaklığa anında uygulanır." } else { "Kulaklık ayarları okunuyor..." }).font(f_reg(12.0)).color(acui::DESC));
+    }
+
+    /// Headset Güç tab with the live sleep timer (`energy` packet verified).
+    fn hs_power(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
+        let d = Dev::Headset;
+        const MIN: [u8; 6] = [2, 3, 5, 10, 15, 0];
+        if !s.hs_err.is_empty() {
+            ui.label(RichText::new(&s.hs_err).font(f_semi(13.0)).color(Color32::from_rgb(0xFF, 0x1F, 0x5A)));
+        }
+        if let Some(c) = &s.hs_cfg {
+            if let Some(i) = MIN.iter().position(|m| *m == c.power.sleep) {
+                self.dset(d, "sleep", i);
+            }
+        }
+        let before = self.dsel(d, "sleep", 2);
+        self.power(ui, d, s.headset.as_ref(), &["2 Dakika", "3 Dakika", "5 Dakika", "10 Dakika", "15 Dakika", "Asla"], 2);
+        let after = self.dsel(d, "sleep", 2);
+        if before != after && s.hs_cfg.is_some() {
+            let _ = self.cmd.send(Cmd::Headset(crate::worker::HeadsetOp::Sleep(MIN[after.min(5)])));
         }
     }
 

@@ -46,12 +46,65 @@ fn already_running() -> bool {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |s: &str| args.iter().any(|a| a == s);
-    let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v") || has("batt") || has("navicons") || has("svgpng") || has("mouse");
+    let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v") || has("batt") || has("navicons") || has("svgpng") || has("mouse") || has("kb") || has("hs");
 
     if cli {
         unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
         println!("GearHub {}", env!("CARGO_PKG_VERSION"));
-        let r = if has("mouse") {
+        let r = if has("hs") {
+            (|| -> Result<()> {
+                let a: Vec<String> = std::env::args().collect();
+                let api = hidapi::HidApi::new()?;
+                let h = control::headset::Headset::open(&api)?;
+                match a.get(2).map(String::as_str) {
+                    Some("read") => {
+                        println!("isik: {:?}", h.read_lighting()?);
+                        println!("guc: {:?}", h.read_power()?);
+                    }
+                    Some("sleep") => {
+                        let m: u8 = a.get(3).ok_or_else(|| anyhow::anyhow!("dakika gerekli"))?.parse()?;
+                        println!("once: {:?}", h.read_power()?);
+                        println!("geri okunan: {:?}", h.set_sleep(m)?);
+                    }
+                    Some("lighton") => {
+                        let on = a.get(3).map(String::as_str) == Some("on");
+                        println!("once: {:?}", h.read_lighting()?);
+                        println!("geri okunan isik acik: {}", h.set_light_on(on)?);
+                    }
+                    Some("light") => {
+                        let n = |i: usize| -> Result<u8> { Ok(a.get(i).ok_or_else(|| anyhow::anyhow!("arguman eksik"))?.parse()?) };
+                        println!("once: {:?}", h.read_lighting()?);
+                        println!("geri okunan: {:?}", h.set_lighting(n(3)?, n(4)?, control::Rgb::new(n(5)?, n(6)?, n(7)?))?);
+                    }
+                    _ => println!("kullanim: gearhub hs read | hs sleep <2|3|5|10|15|0> | hs lighton on/off"),
+                }
+                Ok(())
+            })()
+        } else if has("kb") {
+            (|| -> Result<()> {
+                let a: Vec<String> = std::env::args().collect();
+                let api = hidapi::HidApi::new()?;
+                let k = control::keyboard::Keyboard::open(&api)?;
+                match a.get(2).map(String::as_str) {
+                    Some("read") => {
+                        println!("durum (profil, efekt): {:?}", k.read_state()?);
+                        println!("guc (pil, uyku id, sarj): {:?}", k.read_power()?);
+                    }
+                    Some("raw") => {
+                        for q in [[0x12u8, 0x00], [0x12, 0x01]] {
+                            println!("{}: {}", hid::hex(&q), hid::hex(&k.raw(&q)?));
+                        }
+                    }
+                    Some("sleep") => {
+                        let id: u8 = a.get(3).ok_or_else(|| anyhow::anyhow!("id gerekli (0-4, 255)"))?.parse()?;
+                        println!("once: {:?}", k.read_power()?);
+                        println!("geri okunan uyku id: {}", k.set_sleep(id)?);
+                    }
+                    _ => println!("kullanim: gearhub kb read | kb sleep <0-4|255>"),
+                }
+                Ok(())
+            })()
+        } else if has("mouse") {
             (|| -> Result<()> {
                 let a: Vec<String> = std::env::args().collect();
                 let api = hidapi::HidApi::new()?;

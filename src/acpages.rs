@@ -80,6 +80,9 @@ impl GearHubApp {
         if self.page != Page::Device(Dev::Mouse) {
             self.mouse_req = false;
         }
+        if self.page != Page::Device(Dev::Headset) {
+            self.hs_req = false;
+        }
         let idx = page_index(self.page);
         if idx != self.cfg.last_page {
             self.cfg.last_page = idx;
