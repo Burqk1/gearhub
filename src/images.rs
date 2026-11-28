@@ -17,6 +17,7 @@ const DEVICES: &[(&str, &str)] = &[
     ("azoth", "ROG AZOTH"),
     ("gladius", "ROG GLADIUS III WIRELESS AIMPOINT"),
     ("delta", "ROG DELTA II"),
+    ("gpu", "TUF-RTX3080"),
     ("mb", "ALL MB"),
     ("argb", "AddressableHeader"),
 ];

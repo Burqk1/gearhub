@@ -114,6 +114,9 @@ pub struct Snapshot {
     pub headset: Option<Battery>,
     /// (seconds since start, liquid °C)
     pub temp_history: Vec<(f32, f32)>,
+    pub gpu: Option<crate::gpu::GpuStats>,
+    /// (seconds since start, GPU °C)
+    pub gpu_history: Vec<(f32, f32)>,
     pub updated: Option<Instant>,
 }
 
@@ -144,6 +147,7 @@ pub fn corsair_running() -> bool {
 
 pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
     let Ok(mut api) = hidapi::HidApi::new() else { return };
+    let gpu = crate::gpu::Gpu::init();
     let start = Instant::now();
     let mut seq: u8 = 1;
     let mut next_seq = move || {
@@ -242,6 +246,12 @@ pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
             snap.headset = t_hs.update("Kulaklık", devices::headset_battery(&api));
             save_cache([snap.mouse, snap.keyboard, snap.headset]);
             battery_at = Some(Instant::now());
+        }
+        if let Some(g) = gpu.as_ref().and_then(|g| g.read()) {
+            let t = start.elapsed().as_secs_f32();
+            snap.gpu_history.push((t, g.temp_c as f32));
+            snap.gpu_history.retain(|&(x, _)| t - x <= HISTORY.as_secs_f32());
+            snap.gpu = Some(g);
         }
         snap.updated = Some(Instant::now());
         shared.publish(&snap);

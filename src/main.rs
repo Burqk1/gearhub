@@ -4,6 +4,7 @@ mod aio;
 mod app;
 mod config;
 mod devices;
+mod gpu;
 mod hid;
 mod images;
 mod probe;

@@ -45,6 +45,7 @@ enum Page {
 
 #[derive(PartialEq, Eq, Clone, Copy, Hash)]
 enum Dev {
+    Gpu,
     Cooler,
     Keyboard,
     Mouse,
@@ -419,6 +420,42 @@ fn gauge(ui: &mut egui::Ui, value: Option<f32>, min: f32, max: f32, label: &str,
     p.text(Pos2::new(c.x, r.bottom() - 6.0), Align2::CENTER_CENTER, label, FontId::proportional(14.0), DIM);
 }
 
+fn gpu_temp_color(t: Option<f32>) -> Color32 {
+    match t {
+        None => Color32::from_rgb(120, 120, 120),
+        Some(t) if t < 65.0 => COOL,
+        Some(t) if t < 80.0 => WARN,
+        Some(_) => BAD,
+    }
+}
+
+fn gpu_status(ui: &mut egui::Ui, s: &Snapshot) {
+    section_title(ui, "Durum");
+    let Some(g) = s.gpu.as_ref() else {
+        ac_row(ui, "Ekran kartı okunamadı", Some("NVIDIA sürücüsü (NVML) bulunamadı"), |_| {});
+        return;
+    };
+    ui.columns(3, |c| {
+        c[0].push_id("gt", |ui| gauge(ui, Some(g.temp_c as f32), 20.0, 90.0, "Sıcaklık", "°C", gpu_temp_color(Some(g.temp_c as f32))));
+        c[1].push_id("gu", |ui| gauge(ui, Some(g.util_pct as f32), 0.0, 100.0, "Kullanım", "%", RED));
+        c[2].push_id("gf", |ui| gauge(ui, g.fan_pct.map(|f| f as f32), 0.0, 100.0, "Fan", "%", COOL));
+    });
+    egui::Frame::new().fill(ROW_BG).inner_margin(Margin::same(16)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new("Sıcaklık · son 15 dakika").size(13.0).color(DIM));
+        temp_chart(ui, &s.gpu_history, 140.0);
+    });
+    ui.add_space(10.0);
+    let val = |ui: &mut egui::Ui, t: String| {
+        ui.label(RichText::new(t).size(17.0).color(TXT));
+    };
+    ac_row(ui, "Model", None, |ui| val(ui, g.name.clone()));
+    ac_row(ui, "Video belleği", None, |ui| val(ui, format!("{:.1} / {:.1} GB", g.mem_used_mb as f32 / 1024.0, g.mem_total_mb as f32 / 1024.0)));
+    ac_row(ui, "Güç tüketimi", None, |ui| val(ui, g.power_w.map_or("—".into(), |w| format!("{w:.0} W"))));
+    ac_row(ui, "Çekirdek saati", None, |ui| val(ui, g.clock_mhz.map_or("—".into(), |c| format!("{c} MHz"))));
+    ac_row(ui, "Bellek saati", None, |ui| val(ui, g.mem_clock_mhz.map_or("—".into(), |c| format!("{c} MHz"))));
+}
+
 fn temp_chart(ui: &mut egui::Ui, hist: &[(f32, f32)], h: f32) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
     let p = ui.painter();
@@ -784,7 +821,7 @@ impl GearHubApp {
             ui.label(RichText::new("GearHub").size(20.0).strong().color(TXT));
         });
         ui.add_space(18.0);
-        let on_dev = matches!(self.page, Page::Devices) || matches!(self.page, Page::Device(d) if d != Dev::Cooler);
+        let on_dev = matches!(self.page, Page::Devices) || matches!(self.page, Page::Device(d) if d != Dev::Cooler && d != Dev::Gpu);
         if self.nav_item(ui, Ico::Home, "Pano", self.page == Page::Dashboard) {
             self.page = Page::Dashboard;
         }
@@ -794,6 +831,9 @@ impl GearHubApp {
         Self::nav_header(ui, "Sistem");
         if self.nav_item(ui, Ico::Cooler, "Sıvı Soğutma", self.page == Page::Device(Dev::Cooler)) {
             self.page = Page::Device(Dev::Cooler);
+        }
+        if self.nav_item(ui, Ico::Devices, "Ekran Kartı", self.page == Page::Device(Dev::Gpu)) {
+            self.page = Page::Device(Dev::Gpu);
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             if self.nav_item(ui, Ico::Gear, "Ayarlar", self.page == Page::Settings) {
@@ -815,7 +855,9 @@ impl GearHubApp {
         ui.add_space(14.0);
         section_title(ui, "Sistem durumu");
         let t = s.aio.map(|a| a.liquid_c);
-        ui.columns(3, |c| {
+        let gt = s.gpu.as_ref().map(|g| g.temp_c as f32);
+        ui.columns(4, |c| {
+            c[3].push_id("g3", |ui| gauge(ui, gt, 20.0, 90.0, "Ekran kartı", "°C", gpu_temp_color(gt)));
             c[0].push_id("g0", |ui| gauge(ui, t, 20.0, 70.0, "Sıvı sıcaklığı", "°C", temp_color(t)));
             c[1].push_id("g1", |ui| {
                 let avg = s.aio.map(|a| (a.fan1_rpm as f32 + a.fan2_rpm as f32) / 2.0);
@@ -854,7 +896,8 @@ impl GearHubApp {
     fn page_devices(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
         ui.label(RichText::new("Cihazlar").size(26.0).strong().color(TXT));
         ui.add_space(24.0);
-        let tiles: [(Dev, &str, &str, bool, String); 4] = [
+        let tiles: [(Dev, &str, &str, bool, String); 5] = [
+            (Dev::Gpu, "gpu", "TUF-RTX3080", false, s.gpu.as_ref().map_or(String::new(), |g| format!("{} °C · %{}", g.temp_c, g.util_pct))),
             (Dev::Cooler, "cooler", "CORSAIR H100i PLATINUM", false, s.aio.map_or(String::new(), |a| format!("{:.1} °C", a.liquid_c))),
             (Dev::Keyboard, "azoth", "ROG AZOTH", true, battery_text(s.keyboard.as_ref()).0),
             (Dev::Mouse, "gladius", "ROG GLADIUS III WIRELESS AIMPOINT", true, battery_text(s.mouse.as_ref()).0),
@@ -903,6 +946,14 @@ impl GearHubApp {
     fn page_device(&mut self, ui: &mut egui::Ui, s: &Snapshot, d: Dev) {
         let mut tab = *self.tabs.get(&d).unwrap_or(&0);
         match d {
+            Dev::Gpu => {
+                self.device_header(ui, "TUF-RTX3080", "none", None);
+                ac_tabs(ui, &["Durum", "Aydınlatma"], &mut tab);
+                match tab {
+                    0 => gpu_status(ui, s),
+                    _ => coming(ui, "Aydınlatma", &["Statik", "Nefes Alıp Verme", "Renk döngüsü", "Gökkuşağı"], "Kartın RGB ışıkları"),
+                }
+            }
             Dev::Cooler => {
                 self.device_header(ui, "H100i PLATINUM", "none", None);
                 ac_tabs(ui, &["Soğutma", "Pompa", "Durum"], &mut tab);
