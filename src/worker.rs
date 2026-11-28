@@ -1,0 +1,157 @@
+//! Device worker thread: owns HidApi, polls devices, applies cooling settings.
+//! The UI and tray talk to it through `Cmd` and read `Shared`.
+
+use crate::{aio, config::Config, devices, hid};
+use std::process::Command;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const SLOW: Duration = Duration::from_secs(30);
+const FAST: Duration = Duration::from_secs(2);
+const BATTERY_EVERY: Duration = Duration::from_secs(30);
+const HISTORY: Duration = Duration::from_secs(15 * 60);
+
+pub enum Cmd {
+    Apply(Config),
+    Refresh,
+    /// UI window visible: poll the cooler every 2 s instead of 30 s.
+    Fast(bool),
+}
+
+#[derive(Default, Clone)]
+pub struct Snapshot {
+    pub aio: Option<aio::Status>,
+    pub aio_present: bool,
+    pub aio_note: String,
+    pub aio_fw: Option<String>,
+    pub corsair_running: bool,
+    pub mouse: Option<(u8, bool)>,
+    pub keyboard: Option<(u8, bool)>,
+    pub headset: Option<(u8, bool)>,
+    /// (seconds since start, liquid °C)
+    pub temp_history: Vec<(f32, f32)>,
+    pub updated: Option<Instant>,
+}
+
+#[derive(Clone, Default)]
+pub struct Shared {
+    pub snap: Arc<Mutex<Snapshot>>,
+    pub ctx: Arc<Mutex<Option<eframe::egui::Context>>>,
+}
+
+impl Shared {
+    fn publish(&self, s: &Snapshot) {
+        *self.snap.lock().unwrap() = s.clone();
+        if let Some(ctx) = self.ctx.lock().unwrap().as_ref() {
+            ctx.request_repaint();
+        }
+    }
+}
+
+pub fn hidden(cmd: &str, args: &[&str]) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    Command::new(cmd).args(args).creation_flags(CREATE_NO_WINDOW).output().ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+pub fn corsair_running() -> bool {
+    hidden("sc", &["query", "CorsairService"]).map_or(false, |s| s.contains("RUNNING"))
+}
+
+pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
+    let Ok(mut api) = hidapi::HidApi::new() else { return };
+    let start = Instant::now();
+    let mut seq: u8 = 1;
+    let mut next_seq = move || {
+        seq = seq % 31 + 1;
+        seq
+    };
+    let mut aio_was_present = false;
+    let mut need_apply = true;
+    let mut fast = false;
+    let mut last_wall = SystemTime::now();
+    let mut corsair_checked: Option<Instant> = None;
+    let mut battery_at: Option<Instant> = None;
+    let mut snap = Snapshot::default();
+
+    loop {
+        let wait = if fast { FAST } else { SLOW };
+        let mut force_battery = false;
+        match rx.recv_timeout(wait) {
+            Ok(Cmd::Apply(c)) => {
+                cfg = c;
+                need_apply = true;
+            }
+            Ok(Cmd::Refresh) => {
+                force_battery = true;
+                corsair_checked = None;
+            }
+            Ok(Cmd::Fast(f)) => {
+                fast = f;
+                force_battery = f;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+
+        // A wall-clock jump much longer than the poll interval means sleep/hibernate.
+        let now = SystemTime::now();
+        if now.duration_since(last_wall).map_or(false, |d| d > wait * 3 + Duration::from_secs(10)) {
+            need_apply = true;
+            corsair_checked = None;
+        }
+        last_wall = now;
+
+        let _ = api.refresh_devices();
+        if corsair_checked.map_or(true, |t| t.elapsed() > Duration::from_secs(120)) || need_apply {
+            snap.corsair_running = corsair_running();
+            corsair_checked = Some(Instant::now());
+        }
+
+        let present = !hid::find(&api, &aio::TARGET).is_empty();
+        if present && !aio_was_present {
+            need_apply = true;
+        }
+        aio_was_present = present;
+        snap.aio_present = present;
+
+        if !present {
+            snap.aio = None;
+            snap.aio_note = "Soğutucu bulunamadı".into();
+        } else if snap.corsair_running {
+            snap.aio = None;
+            snap.aio_note = "Corsair servisi açık, soğutucuya dokunulmuyor".into();
+        } else {
+            if need_apply {
+                match aio::set_cooling(&api, next_seq(), cfg.pump, cfg.fan.curve()) {
+                    Ok(fw) => {
+                        need_apply = false;
+                        snap.aio_fw = Some(fw);
+                    }
+                    Err(e) => snap.aio_note = format!("Eğri uygulanamadı: {e}"),
+                }
+            }
+            match aio::read_status(&api, next_seq()) {
+                Ok(s) => {
+                    snap.aio = Some(s);
+                    snap.aio_note.clear();
+                    let t = start.elapsed().as_secs_f32();
+                    snap.temp_history.push((t, s.liquid_c));
+                    snap.temp_history.retain(|&(x, _)| t - x <= HISTORY.as_secs_f32());
+                }
+                Err(e) => snap.aio_note = format!("Okunamadı: {e}"),
+            }
+        }
+
+        if force_battery || battery_at.map_or(true, |t| t.elapsed() >= BATTERY_EVERY) {
+            snap.mouse = devices::mouse_battery(&api);
+            snap.keyboard = devices::keyboard_battery(&api);
+            snap.headset = devices::headset_battery(&api);
+            battery_at = Some(Instant::now());
+        }
+        snap.updated = Some(Instant::now());
+        shared.publish(&snap);
+    }
+}

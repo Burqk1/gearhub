@@ -1,13 +1,15 @@
 #![windows_subsystem = "windows"]
 
 mod aio;
+mod app;
 mod config;
 mod devices;
 mod hid;
 mod probe;
-mod tray;
+mod worker;
 
 use anyhow::Result;
+use eframe::egui;
 use std::{thread, time::Duration};
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
@@ -25,7 +27,7 @@ fn aio_quiet() -> Result<()> {
     aio::print_status(&api)
 }
 
-/// Only one tray instance at a time.
+/// Only one instance at a time.
 fn already_running() -> bool {
     let name: Vec<u16> = "Local\\GearHubTray\0".encode_utf16().collect();
     unsafe {
@@ -40,7 +42,6 @@ fn main() {
     let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v");
 
     if cli {
-        // GUI-subsystem exe: borrow the parent console so println! is visible.
         unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
         println!("GearHub {}", env!("CARGO_PKG_VERSION"));
         let r = if has("aio-quiet") {
@@ -60,8 +61,18 @@ fn main() {
     if already_running() {
         return;
     }
-    if let Err(e) = tray::run() {
-        eprintln!("Hata: {e:#}");
-        std::process::exit(1);
-    }
+    // "tray" = started by Windows at logon: stay hidden in the tray.
+    let start_visible = !has("tray");
+    let icon = egui::IconData { rgba: app::icon_rgba(egui::Color32::from_rgb(70, 150, 255), 64), width: 64, height: 64 };
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("GearHub")
+            .with_inner_size([960.0, 680.0])
+            .with_min_inner_size([760.0, 520.0])
+            .with_visible(start_visible)
+            .with_icon(icon),
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    let _ = eframe::run_native("GearHub", options, Box::new(move |cc| Ok(Box::new(app::GearHubApp::new(cc, start_visible)))));
 }
