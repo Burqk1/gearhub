@@ -80,6 +80,8 @@ pub struct MouseSettings {
     pub lift_off: u8,
     /// power-off code (see POWER_OFF_CODES), low-battery warning %
     pub energy: Option<(u8, u8)>,
+    /// action code per BUTTONS slot (`12 05`)
+    pub bindings: Option<[u16; 8]>,
     /// logo, scroll wheel, underglow. `None` if that zone's read failed.
     pub lighting: [Option<Lighting>; 3],
 }
@@ -169,6 +171,59 @@ pub fn energy_packet(off: u8, lowbat: u8) -> Result<Vec<u8>> {
         bail!("dusuk pil esigi {lowbat} gecersiz (0,10..50)");
     }
     Ok(vec![0x51, 0x37, 0x00, 0x00, off, 0x00, lowbat])
+}
+
+/// Button slots (G-Helper `ButtonSlots`): (source code, AC label).
+pub const BUTTONS: [(u16, &str); 8] = [
+    (0x01F0, "Sol düğme"),
+    (0x01F1, "Sağ düğme"),
+    (0x01F2, "Kaydırma tıklama"),
+    (0x01E4, "Geri"),
+    (0x01E5, "İleri"),
+    (0x01E6, "DPI anahtarı"),
+    (0x01E8, "Yukarı kaydır"),
+    (0x01E9, "Aşağı kaydır"),
+];
+
+/// Mouse-function action codes (G-Helper `MouseBindings`) with AC labels.
+pub const ACTIONS: [(u16, &str); 11] = [
+    (0x01F0, "Sol düğme"),
+    (0x01F1, "Sağ düğme"),
+    (0x01F2, "Kaydırma tıklama"),
+    (0x01E3, "Çift tıklama"),
+    (0x01E4, "Geri"),
+    (0x01E5, "İleri"),
+    (0x01E6, "DPI anahtarı"),
+    (0x01E7, "Hedef odağı"),
+    (0x01E8, "Yukarı kaydır"),
+    (0x01E9, "Aşağı kaydır"),
+    (0x0000, "Devre dışı"),
+];
+
+/// `51 21 00 00 <src lo hi> <dst lo hi>`. The left button can never be
+/// remapped (it would leave the user without a primary click).
+pub fn binding_packet(src: u16, dst: u16) -> Result<Vec<u8>> {
+    if src == 0x01F0 {
+        bail!("sol dugme yeniden atanamaz");
+    }
+    if !BUTTONS.iter().any(|b| b.0 == src) {
+        bail!("kaynak dugme 0x{src:04X} bilinmiyor");
+    }
+    if !ACTIONS.iter().any(|a| a.0 == dst) {
+        bail!("islev 0x{dst:04X} desteklenmiyor");
+    }
+    let [sl, sh] = src.to_le_bytes();
+    let [dl, dh] = dst.to_le_bytes();
+    Ok(vec![0x51, 0x21, 0x00, 0x00, sl, sh, dl, dh])
+}
+
+/// `12 05`: action code per slot (u16 LE at P4 + 2*slot).
+pub fn parse_bindings(r: &[u8]) -> Result<[u16; 8]> {
+    let mut out = [0u16; 8];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u16::from_le_bytes([at(r, 4 + 2 * i)?, at(r, 5 + 2 * i)?]);
+    }
+    Ok(out)
 }
 
 /// `50 03` - persist current settings.
@@ -315,6 +370,16 @@ impl Mouse {
     pub fn read_general(&self) -> Result<(u16, u8, bool)> {
         parse_general(&self.query(&[0x12, 0x04, 0x00])?)
     }
+    pub fn read_bindings(&self) -> Result<[u16; 8]> {
+        parse_bindings(&self.query(&[0x12, 0x05, 0x00, 0x00, 0x00])?)
+    }
+
+    /// Remap button `src` to action `dst`; returns all bindings read back.
+    pub fn set_binding(&self, src: u16, dst: u16) -> Result<[u16; 8]> {
+        self.write(&binding_packet(src, dst)?)?;
+        self.read_bindings()
+    }
+
     /// (power-off code, low-battery %)
     pub fn read_energy(&self) -> Result<(u8, u8)> {
         parse_energy(&self.query(&[0x12, 0x07])?)
@@ -354,7 +419,8 @@ impl Mouse {
             *slot = self.read_lighting(z as u8).ok();
         }
         let energy = self.read_energy().ok();
-        Ok(MouseSettings { profile, dpi_stage, dpi, dpi_colors, polling_hz, debounce, angle_snap, lift_off, energy, lighting })
+        let bindings = self.read_bindings().ok();
+        Ok(MouseSettings { profile, dpi_stage, dpi, dpi_colors, polling_hz, debounce, angle_snap, lift_off, energy, bindings, lighting })
     }
 
     /// Set the DPI of `stage` (1..=4), keeping its colour. Returns the DPI read back.

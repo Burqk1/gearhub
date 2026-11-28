@@ -104,6 +104,7 @@ pub enum MouseOp {
     Profile(u8),
     Energy(u8, u8),
     LiftOff(u8),
+    Bind(u16, u16),
 }
 
 fn mouse_op(api: &hidapi::HidApi, op: &MouseOp) -> anyhow::Result<crate::control::mouse::MouseSettings> {
@@ -133,6 +134,9 @@ fn mouse_op(api: &hidapi::HidApi, op: &MouseOp) -> anyhow::Result<crate::control
         }
         MouseOp::LiftOff(v) => {
             m.set_lift_off(*v)?;
+        }
+        MouseOp::Bind(src, dst) => {
+            m.set_binding(*src, *dst)?;
         }
     }
     // Persist like Armoury Crate / G-Helper do after every change (`50 03`, verified).

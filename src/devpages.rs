@@ -1196,6 +1196,16 @@ impl GearHubApp {
                 self.photo(&mut c, "mouse_line|gladius", mbox.size());
             }
         }
+        use crate::control::mouse::{ACTIONS, BUTTONS};
+        let live_bind = self.shared.snap.lock().unwrap().mouse_cfg.as_ref().and_then(|m| m.bindings);
+        // button name -> (source code, current action code)
+        let bind_of = |name: &str| -> Option<(u16, u16)> {
+            let i = BUTTONS.iter().position(|b| b.1 == name)?;
+            Some((BUTTONS[i].0, live_bind?[i]))
+        };
+        let live_label = |name: &str| -> String {
+            bind_of(name).and_then(|(_, a)| ACTIONS.iter().find(|x| x.0 == a).map(|x| x.1.to_string())).unwrap_or_else(|| name.to_string())
+        };
         let part_rect = |b: [f32; 4]| Rect::from_min_size(mbox.min + Vec2::new(b[0], b[1]) * k, Vec2::new(b[2], b[3]) * k);
         let ys = [203.0, 295.0, 387.0];
         let mut hovered: Option<usize> = None;
@@ -1204,7 +1214,8 @@ impl GearHubApp {
             let idx = view * 10 + col * 3 + row;
             let x = if *col == 0 { 22.0 } else { 512.0 };
             let r = Rect::from_center_size(base + Vec2::new(x + 120.0, ys[*row]), Vec2::new(240.0, 32.0));
-            let resp = button_slot(ui, r, lbl, sel == idx, *enabled, teal);
+            let shown = live_label(lbl);
+            let resp = button_slot(ui, r, &shown, sel == idx, *enabled, teal);
             // the part on the drawing is clickable too
             let presp = ui.interact(part_rect(*bx), ui.scope_id().with(("part", view, i)), if *enabled { Sense::click() } else { Sense::hover() });
             if *enabled && (resp.hovered() || presp.hovered()) {
@@ -1259,10 +1270,30 @@ impl GearHubApp {
                     2 => &["Makro"],
                     _ => &["Oynat/Duraklat", "Sonraki parça", "Önceki parça", "Ses düzeyi arttır", "Ses düzeyi azalt", "Sesi Kapat"],
                 };
-                let cur = opts.iter().position(|o| *o == name).unwrap_or(0);
-                ac_combo(&mut child, "btn_fn", panel.width() - 48.0, opts, cur, false);
-                child.add_space(10.0);
-                child.label(RichText::new("Düğme ataması fareye henüz gönderilmiyor (önizleme).").font(f_reg(12.0)).color(acui::DESC));
+                match (cat, bind_of(name)) {
+                    (0, Some((src, cur_act))) => {
+                        let names: Vec<&str> = ACTIONS.iter().map(|a| a.1).collect();
+                        let cur = ACTIONS.iter().position(|a| a.0 == cur_act).unwrap_or(0);
+                        if let Some(i) = ac_combo(&mut child, "btn_fn", panel.width() - 48.0, &names, cur, true) {
+                            if i != cur {
+                                let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::Bind(src, ACTIONS[i].0)));
+                            }
+                        }
+                        child.add_space(10.0);
+                        if child.add(egui::Button::new(RichText::new("Varsayılana döndür").font(f_reg(13.0)))).clicked() && cur_act != src {
+                            let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::Bind(src, src)));
+                        }
+                        child.add_space(6.0);
+                        child.label(RichText::new("Atama fareye anında uygulanır ve kaydedilir.").font(f_reg(12.0)).color(acui::DESC));
+                    }
+                    _ => {
+                        let cur = opts.iter().position(|o| *o == name).unwrap_or(0);
+                        ac_combo(&mut child, "btn_fn", panel.width() - 48.0, opts, cur, false);
+                        child.add_space(10.0);
+                        let msg = if live_bind.is_none() { "Fare ayarları okunuyor..." } else { "Bu kategori henüz önizleme; şimdilik yalnızca fare işlevleri atanabiliyor." };
+                        child.label(RichText::new(msg).font(f_reg(12.0)).color(acui::DESC));
+                    }
+                }
             }
         }
         // Sol | Üst switch under the mouse

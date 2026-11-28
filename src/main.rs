@@ -147,6 +147,18 @@ fn main() {
                         println!("geri okunan profil: {}", m.set_profile(pf)?);
                         println!("yeni profil dpi: {:?}", m.read_dpis()?);
                     }
+                    Some("buttons") => {
+                        let b = m.read_bindings()?;
+                        for (i, (src, name)) in control::mouse::BUTTONS.iter().enumerate() {
+                            let act = control::mouse::ACTIONS.iter().find(|x| x.0 == b[i]).map_or("?", |x| x.1);
+                            println!("{name:18} (0x{src:04X}) -> 0x{:04X} {act}", b[i]);
+                        }
+                    }
+                    Some("bind") => {
+                        let p = |i: usize| -> Result<u16> { Ok(u16::from_str_radix(a.get(i).ok_or_else(|| anyhow::anyhow!("arguman eksik"))?.trim_start_matches("0x"), 16)?) };
+                        println!("once: {:04X?}", m.read_bindings()?);
+                        println!("geri okunan: {:04X?}", m.set_binding(p(3)?, p(4)?)?);
+                    }
                     Some("energy") => {
                         println!("enerji (kapanma kodu, dusuk pil %): {:?}", m.read_energy()?);
                         println!("kaldirma yuksekligi: {}", m.read_lift_off()?);
