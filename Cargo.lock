@@ -784,11 +784,12 @@ dependencies = [
 
 [[package]]
 name = "gearhub"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "eframe",
  "hidapi",
+ "image",
  "tauri-winrt-notification",
  "tray-icon",
  "windows-sys 0.61.2",

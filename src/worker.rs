@@ -63,6 +63,40 @@ impl BatTrack {
     }
 }
 
+fn cache_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join("GearHub").join("battery.txt"))
+}
+
+/// Last known battery levels survive restarts (devices are often asleep at logon).
+fn load_cache() -> [Option<Battery>; 3] {
+    let mut out = [None, None, None];
+    if let Some(t) = cache_path().and_then(|p| std::fs::read_to_string(p).ok()) {
+        for line in t.lines() {
+            if let Some((k, v)) = line.split_once('=') {
+                let i = match k { "mouse" => 0, "keyboard" => 1, "headset" => 2, _ => continue };
+                if let Ok(p) = v.trim().parse::<u8>() {
+                    out[i] = Some(Battery { pct: p, charging: false, live: false });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn save_cache(b: [Option<Battery>; 3]) {
+    let Some(p) = cache_path() else { return };
+    let mut t = String::new();
+    for (k, v) in ["mouse", "keyboard", "headset"].iter().zip(b) {
+        if let Some(v) = v {
+            t.push_str(&format!("{k}={}\n", v.pct));
+        }
+    }
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, t);
+}
+
 pub fn notify(title: &str, text: &str) {
     use tauri_winrt_notification::Toast;
     let _ = Toast::new(Toast::POWERSHELL_APP_ID).title(title).text1(text).show();
@@ -123,7 +157,15 @@ pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
     let mut corsair_checked: Option<Instant> = None;
     let mut battery_at: Option<Instant> = None;
     let mut snap = Snapshot::default();
-    let (mut t_mouse, mut t_kb, mut t_hs) = (BatTrack { warned_at: 100, ..Default::default() }, BatTrack { warned_at: 100, ..Default::default() }, BatTrack { warned_at: 100, ..Default::default() });
+    let cached = load_cache();
+    let (mut t_mouse, mut t_kb, mut t_hs) = (
+        BatTrack { warned_at: 100, last: cached[0] },
+        BatTrack { warned_at: 100, last: cached[1] },
+        BatTrack { warned_at: 100, last: cached[2] },
+    );
+    snap.mouse = cached[0];
+    snap.keyboard = cached[1];
+    snap.headset = cached[2];
 
     loop {
         let wait = if fast { FAST } else { SLOW };
@@ -198,6 +240,7 @@ pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
             snap.mouse = t_mouse.update("Fare", devices::mouse_battery(&api));
             snap.keyboard = t_kb.update("Klavye", devices::keyboard_battery(&api));
             snap.headset = t_hs.update("Kulaklık", devices::headset_battery(&api));
+            save_cache([snap.mouse, snap.keyboard, snap.headset]);
             battery_at = Some(Instant::now());
         }
         snap.updated = Some(Instant::now());

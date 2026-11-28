@@ -1,2 +1,4 @@
 /target
 h100i_sonuc.txt
+# Device photos are read at runtime from the local ASUS cache; never commit them.
+*.png

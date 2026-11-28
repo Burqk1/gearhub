@@ -5,6 +5,7 @@ mod app;
 mod config;
 mod devices;
 mod hid;
+mod images;
 mod probe;
 mod worker;
 
@@ -76,8 +77,8 @@ fn main() {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("GearHub")
-            .with_inner_size([960.0, 680.0])
-            .with_min_inner_size([760.0, 520.0])
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([980.0, 640.0])
             .with_visible(start_visible)
             .with_icon(icon),
         renderer: eframe::Renderer::Glow,
