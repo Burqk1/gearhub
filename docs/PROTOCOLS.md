@@ -48,3 +48,11 @@ lighting-enable packets only verbatim.
 ## Aura addressable ARGB (0B05:18A5)
 - Report 0xEC, 65-byte buffer incl. ID. `EC 82` FW string; `EC B0` config table (table[2] = header count; LED count not reported).
 - Effect `EC 3B <ch> 00 <mode> R G B` (0 off,1 static,2 breathing,…,0xFF direct); direct `EC 40 <ch|flags> <offset> <n≤20> RGB×n` (0x80 apply on last packet, 0x10 offset>255). Save `EC 3F 55` unconfirmed on 18A5.
+
+## Findings from static inspection of installed Armoury Crate (read-only, 2026-11-28)
+- Real protocol code lives in native HAL DLLs (`C:\Program Files\ASUS\Aac_Keyboard\AacKbHal_x64.dll`, `Aac_Mouse\AacMouseHal_x64.dll`, `AacHeadSet\AacAudioHal_x64.dll`); the *SDK.dll files are front-ends.
+- AC talks to the Azoth-through-OMNI on usage pages FF02 (main) + FFC2 (events); native Azoth uses FF00/FFC0. Report ID taken from the collection's output caps. (We use G-Helper's FF00/report 0x02 path, verified working.)
+- Mouse: UP FF01 main + FFC1 events. DPI stored as index v = DPI/50 − 1 (matches our decode). Battery logged as % + mV.
+- Delta II: output reports (HidD_SetOutputReport), ID 0xCC; `12 00 00 00` FW, `12 00 00 01` headset linked, `12 07` power (P5 = %), `12 08` charging, unsolicited `12 09 00 00 <bat%>`.
+- Capability ranges (caps.json): Azoth polling 1000–8000 Hz, debounce 15–50 ms step 5, sleep ids 0–4 (1/2/3/5/10 min, 255 off), 5 profiles; Gladius DPI 100–36000 step 50, polling up to 1000 Hz (8000 with OMNI booster), 3 zones; Delta II EQ 8 bands, sidetone 0–20, LED modes 1–5, brightness 0–100 step 5.
+- AVOID: anything in KbFWUpdate/MsFWUpdate/HsFWUpdate, ArmouryUpdate/LiveUpdate, dongle reset/pair/unpair, WriteMacroFlash.
