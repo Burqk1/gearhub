@@ -8,6 +8,8 @@ pub enum FanProfile {
     Quiet,
     Balanced,
     Performance,
+    /// Fans pinned at 100 %.
+    Full,
 }
 
 impl FanProfile {
@@ -16,6 +18,7 @@ impl FanProfile {
             FanProfile::Quiet => &[(30, 25), (35, 30), (40, 45), (45, 65), (50, 85), (55, 100)],
             FanProfile::Balanced => &[(30, 35), (35, 45), (40, 60), (45, 75), (50, 90), (55, 100)],
             FanProfile::Performance => &[(30, 50), (35, 60), (40, 75), (45, 90), (50, 100)],
+            FanProfile::Full => &[(20, 100), (60, 100)],
         }
     }
     fn key(self) -> &'static str {
@@ -23,6 +26,7 @@ impl FanProfile {
             FanProfile::Quiet => "quiet",
             FanProfile::Balanced => "balanced",
             FanProfile::Performance => "performance",
+            FanProfile::Full => "full",
         }
     }
     fn parse(s: &str) -> Option<Self> {
@@ -30,6 +34,7 @@ impl FanProfile {
             "quiet" => FanProfile::Quiet,
             "balanced" => FanProfile::Balanced,
             "performance" => FanProfile::Performance,
+            "full" => FanProfile::Full,
             _ => return None,
         })
     }
@@ -56,11 +61,16 @@ fn pump_parse(s: &str) -> Option<PumpMode> {
 pub struct Config {
     pub fan: FanProfile,
     pub pump: PumpMode,
+    /// Ayarlar > Giriş sayfanızı seçin (index into the AC list; 0 = last page).
+    pub start_page: u8,
+    pub last_page: u8,
+    /// Ayarlar > Cihaz Görüntü Stili: true = line drawings.
+    pub line_art: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { fan: FanProfile::Quiet, pump: PumpMode::Balanced }
+        Config { fan: FanProfile::Quiet, pump: PumpMode::Balanced, start_page: 0, last_page: 2, line_art: false }
     }
 }
 
@@ -76,6 +86,9 @@ pub fn load() -> Config {
                 match k.trim() {
                     "fan_profile" => c.fan = FanProfile::parse(v.trim()).unwrap_or(c.fan),
                     "pump_mode" => c.pump = pump_parse(v.trim()).unwrap_or(c.pump),
+                    "start_page" => c.start_page = v.trim().parse().unwrap_or(0),
+                    "last_page" => c.last_page = v.trim().parse().unwrap_or(2),
+                    "line_art" => c.line_art = v.trim() == "1",
                     _ => {}
                 }
             }

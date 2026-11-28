@@ -20,8 +20,6 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 // ---- Armoury Crate-like palette ----
 const MAIN_BG: Color32 = Color32::from_rgb(13, 13, 13);
-const SIDE_BG: Color32 = Color32::from_rgb(32, 32, 32);
-const GOLD: Color32 = Color32::from_rgb(227, 176, 75);
 const RED: Color32 = Color32::from_rgb(228, 0, 58);
 const ROW_BG: Color32 = Color32::from_rgb(28, 28, 28);
 const ROW_LINE: Color32 = Color32::from_rgb(48, 48, 48);
@@ -40,11 +38,20 @@ enum Page {
     Dashboard,
     Devices,
     Device(Dev),
+    Aura,
+    Scenario,
+    Macros,
+    Games,
+    Tools,
+    Features,
+    User,
     Settings,
 }
 
-#[derive(PartialEq, Eq, Clone, Copy, Hash)]
+#[derive(PartialEq, Eq, Clone, Copy, Hash, Debug)]
 enum Dev {
+    Motherboard,
+    Omni,
     Gpu,
     Cooler,
     Keyboard,
@@ -82,6 +89,49 @@ pub struct GearHubApp {
     last_band: u8,
     img_rx: Receiver<images::Loaded>,
     img: HashMap<&'static str, TextureHandle>,
+    assets: crate::acui::Assets,
+    collapsed: bool,
+    sel: HashMap<&'static str, usize>,
+    flags: HashMap<&'static str, bool>,
+    texts: HashMap<&'static str, String>,
+    keys: HashMap<(Dev, &'static str), &'static str>,
+    cpu: String,
+    bios: String,
+    games: Option<Vec<crate::games::Game>>,
+    game_rx: Option<Receiver<crate::games::Art>>,
+    game_art: HashMap<String, TextureHandle>,
+    titlebar_done: bool,
+}
+
+#[path = "acpages.rs"]
+mod acpages;
+#[path = "devpages.rs"]
+mod devpages;
+
+fn bios_version() -> String {
+    worker::hidden("reg", &["query", r"HKLM\HARDWARE\DESCRIPTION\System\BIOS", "/v", "BIOSVersion"])
+        .and_then(|o| o.lines().find(|l| l.contains("BIOSVersion")).map(|l| l.split("REG_SZ").nth(1).unwrap_or("").trim().to_string()))
+        .unwrap_or_default()
+}
+
+/// Dark caption like AC (#181818) on Windows 11.
+fn dark_titlebar() -> bool {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+    let title: Vec<u16> = "GearHub".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if hwnd.is_null() {
+            return false;
+        }
+        let on: i32 = 1;
+        DwmSetWindowAttribute(hwnd, 20, &on as *const i32 as _, 4);
+        let col: u32 = 0x0018_1818;
+        DwmSetWindowAttribute(hwnd, 35, &col as *const u32 as _, 4);
+        let txt: u32 = 0x00F2_F2F2;
+        DwmSetWindowAttribute(hwnd, 36, &txt as *const u32 as _, 4);
+    }
+    true
 }
 
 // ================================================================ helpers
@@ -252,102 +302,6 @@ fn ac_row(ui: &mut egui::Ui, title: &str, sub: Option<&str>, right: impl FnOnce(
     ui.add_space(10.0);
 }
 
-fn toggle(ui: &mut egui::Ui, on: &mut bool, enabled: bool) -> bool {
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(52.0, 22.0), if enabled { Sense::click() } else { Sense::hover() });
-    let p = ui.painter();
-    p.rect_stroke(r, CornerRadius::same(3), Stroke::new(1.2, if enabled { TXT } else { DIM }), egui::StrokeKind::Inside);
-    let knob = if *on {
-        Rect::from_min_size(Pos2::new(r.right() - 18.0, r.top() + 4.0), Vec2::new(14.0, 14.0))
-    } else {
-        Rect::from_min_size(Pos2::new(r.left() + 4.0, r.top() + 4.0), Vec2::new(14.0, 14.0))
-    };
-    p.rect_filled(knob, CornerRadius::same(2), if enabled { TXT } else { DIM });
-    let label = if *on { "ON" } else { "OFF" };
-    let lx = if *on { r.left() + 16.0 } else { r.right() - 16.0 };
-    p.text(Pos2::new(lx, r.center().y), Align2::CENTER_CENTER, label, FontId::proportional(11.0), if enabled { TXT } else { DIM });
-    if resp.clicked() && enabled {
-        *on = !*on;
-        return true;
-    }
-    false
-}
-
-/// Text tabs with the red underline + red glow of the selected tab.
-fn ac_tabs(ui: &mut egui::Ui, labels: &[&str], sel: &mut usize) {
-    let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(Vec2::new(w, 46.0), Sense::hover());
-    let tw = (w / labels.len().max(6) as f32).min(184.0);
-    ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, ROW_LINE));
-    for (i, l) in labels.iter().enumerate() {
-        let tr = Rect::from_min_size(Pos2::new(r.left() + i as f32 * tw, r.top()), Vec2::new(tw, r.height()));
-        let resp = ui.interact(tr, ui.scope_id().with(("tab", i, *l)), Sense::click());
-        let p = ui.painter();
-        if *sel == i {
-            // vertical glow
-            let mut mesh = Mesh::default();
-            let top = RED.gamma_multiply(0.0);
-            let bot = RED.gamma_multiply(0.35);
-            mesh.colored_vertex(tr.left_top(), top);
-            mesh.colored_vertex(tr.right_top(), top);
-            mesh.colored_vertex(tr.right_bottom(), bot);
-            mesh.colored_vertex(tr.left_bottom(), bot);
-            mesh.add_triangle(0, 1, 2);
-            mesh.add_triangle(0, 2, 3);
-            p.add(Shape::mesh(mesh));
-            p.rect_filled(Rect::from_min_size(Pos2::new(tr.left(), tr.bottom() - 3.0), Vec2::new(tw, 3.0)), 0.0, RED);
-        }
-        let col = if *sel == i { TXT } else if resp.hovered() { TXT } else { DIM };
-        p.text(tr.center(), Align2::CENTER_CENTER, *l, FontId::proportional(15.5), col);
-        if resp.clicked() {
-            *sel = i;
-        }
-    }
-    ui.add_space(14.0);
-}
-
-#[derive(Clone, Copy)]
-enum Ico {
-    Home,
-    Devices,
-    Cooler,
-    Gear,
-}
-
-fn nav_icon(p: &egui::Painter, kind: Ico, c: Pos2, col: Color32) {
-    let s = Stroke::new(1.6, col);
-    match kind {
-        Ico::Home => {
-            let pts = vec![c + Vec2::new(-8.0, -1.0), c + Vec2::new(0.0, -8.0), c + Vec2::new(8.0, -1.0)];
-            p.add(Shape::line(pts, s));
-            p.rect_stroke(Rect::from_min_max(c + Vec2::new(-6.0, -1.0), c + Vec2::new(6.0, 8.0)), 0.0, s, egui::StrokeKind::Middle);
-            p.rect_stroke(Rect::from_min_max(c + Vec2::new(-2.0, 3.0), c + Vec2::new(2.0, 8.0)), 0.0, s, egui::StrokeKind::Middle);
-        }
-        Ico::Devices => {
-            p.rect_stroke(Rect::from_min_max(c + Vec2::new(-9.0, -7.0), c + Vec2::new(5.0, 3.0)), 1.0, s, egui::StrokeKind::Middle);
-            p.line_segment([c + Vec2::new(-5.0, 7.0), c + Vec2::new(1.0, 7.0)], s);
-            p.line_segment([c + Vec2::new(-2.0, 3.0), c + Vec2::new(-2.0, 7.0)], s);
-            p.rect_stroke(Rect::from_min_max(c + Vec2::new(4.0, -1.0), c + Vec2::new(10.0, 8.0)), 3.0, s, egui::StrokeKind::Middle);
-        }
-        Ico::Cooler => {
-            p.circle_stroke(c, 8.0, s);
-            for k in 0..4 {
-                let a = (k as f32 * 90.0 + 20.0).to_radians();
-                p.line_segment([c, c + Vec2::new(a.cos(), a.sin()) * 7.0], s);
-            }
-            p.circle_filled(c, 2.2, col);
-        }
-        Ico::Gear => {
-            p.circle_stroke(c, 5.5, s);
-            p.circle_stroke(c, 2.2, s);
-            for k in 0..8 {
-                let a = (k as f32 * 45.0).to_radians();
-                let d = Vec2::new(a.cos(), a.sin());
-                p.line_segment([c + d * 5.5, c + d * 8.5], Stroke::new(2.2, col));
-            }
-        }
-    }
-}
-
 fn battery_glyph(p: &egui::Painter, r: Rect, b: Option<&Battery>) {
     let col = b.map_or(DIM, bat_color);
     let body = Rect::from_min_max(r.min, Pos2::new(r.right() - 4.0, r.bottom()));
@@ -371,28 +325,6 @@ fn big_battery(ui: &mut egui::Ui, b: Option<&Battery>) {
             ui.label(RichText::new(n).size(13.0).color(DIM));
         }
     });
-}
-
-fn wireless_badge(p: &egui::Painter, c: Pos2) {
-    let r = 13.0;
-    let pts: Vec<Pos2> = (0..6)
-        .map(|i| {
-            let a = (60.0 * i as f32 - 90.0).to_radians();
-            Pos2::new(c.x + r * a.cos(), c.y + r * a.sin())
-        })
-        .collect();
-    p.add(Shape::convex_polygon(pts, Color32::from_rgb(20, 20, 20), Stroke::new(1.2, TXT)));
-    for (i, rad) in [3.5f32, 6.5].iter().enumerate() {
-        let arc: Vec<Pos2> = (0..=10)
-            .map(|k| {
-                let a = (225.0 + 90.0 * k as f32 / 10.0).to_radians();
-                Pos2::new(c.x + rad * a.cos(), c.y + 3.0 + rad * a.sin())
-            })
-            .collect();
-        let _ = i;
-        p.add(Shape::line(arc, Stroke::new(1.4, TXT)));
-    }
-    p.circle_filled(Pos2::new(c.x, c.y + 3.0), 1.4, TXT);
 }
 
 fn gauge(ui: &mut egui::Ui, value: Option<f32>, min: f32, max: f32, label: &str, unit: &str, color: Color32) {
@@ -529,21 +461,13 @@ fn option_buttons<T: PartialEq + Copy>(ui: &mut egui::Ui, cur: T, opts: &[(T, &s
     out
 }
 
-fn disabled_combo(ui: &mut egui::Ui, text: &str) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(200.0, 34.0), Sense::hover());
-    let p = ui.painter();
-    p.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0, Color32::from_rgb(80, 80, 80)), egui::StrokeKind::Inside);
-    p.text(Pos2::new(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, text, FontId::proportional(14.5), DIM);
-    let a = Pos2::new(r.right() - 18.0, r.center().y - 2.0);
-    p.add(Shape::convex_polygon(vec![a, a + Vec2::new(10.0, 0.0), a + Vec2::new(5.0, 6.0)], DIM, Stroke::NONE));
-}
-
 // ================================================================ app
 
 impl GearHubApp {
     pub fn new(cc: &eframe::CreationContext<'_>, start_visible: bool) -> Self {
         let ctx = cc.egui_ctx.clone();
         style(&ctx);
+        crate::acui::install_fonts(&ctx);
 
         let cfg = config::load();
         let shared = Shared::default();
@@ -600,7 +524,7 @@ impl GearHubApp {
             shared,
             cmd: cmd_tx,
             cfg,
-            page: Page::Devices,
+            page: acpages::page_from_index(if cfg.start_page == 0 { cfg.last_page } else { cfg.start_page }),
             tabs: HashMap::new(),
             mode: if start_visible { Mode::Full } else { Mode::Hidden },
             flyout_focused_once: false,
@@ -613,6 +537,18 @@ impl GearHubApp {
             last_band: 255,
             img_rx: images::spawn_loader(520),
             img: HashMap::new(),
+            assets: crate::acui::Assets::new(),
+            collapsed: false,
+            sel: HashMap::new(),
+            flags: HashMap::new(),
+            texts: HashMap::new(),
+            keys: HashMap::new(),
+            cpu: crate::sys::cpu_name(),
+            bios: bios_version(),
+            games: None,
+            game_rx: None,
+            game_art: HashMap::new(),
+            titlebar_done: false,
         }
     }
 
@@ -638,7 +574,7 @@ impl GearHubApp {
                 self.flyout_focused_once = false;
             }
             Mode::Full => {
-                let size = Vec2::new(1280.0, 800.0);
+                let size = Vec2::new(1552.0, 866.0);
                 let pos = Pos2::new((wa.center().x / ppp - size.x / 2.0).max(0.0), (wa.center().y / ppp - size.y / 2.0).max(0.0));
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
                 ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
@@ -689,7 +625,10 @@ impl GearHubApp {
 
     fn photo(&self, ui: &mut egui::Ui, key: &str, max: Vec2) {
         let (r, _) = ui.allocate_exact_size(max, Sense::hover());
-        match self.img.get(key) {
+        // "a|b": prefer a, fall back to b.
+        let tex = key.split('|').find_map(|k| self.img.get(k));
+        let key = key.rsplit('|').next().unwrap_or(key);
+        match tex {
             Some(tex) => {
                 let s = tex.size_vec2();
                 let k = (max.x / s.x).min(max.y / s.y);
@@ -727,6 +666,16 @@ impl eframe::App for GearHubApp {
             let tex = ctx.load_texture(l.key, ci, egui::TextureOptions::LINEAR);
             self.img.insert(l.key, tex);
         }
+        if let Some(rx) = &self.game_rx {
+            while let Ok(a) = rx.try_recv() {
+                let ci = egui::ColorImage::from_rgba_unmultiplied(a.size, &a.rgba);
+                let tex = ctx.load_texture(format!("game{}", a.appid), ci, egui::TextureOptions::LINEAR);
+                self.game_art.insert(a.appid, tex);
+            }
+        }
+        if self.mode == Mode::Full && !self.titlebar_done {
+            self.titlebar_done = dark_titlebar();
+        }
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.set_mode(ctx, Mode::Hidden);
@@ -760,250 +709,13 @@ impl eframe::App for GearHubApp {
             self.flyout(ui, &s);
             return;
         }
-        egui::Panel::left("nav")
-            .exact_size(250.0)
-            .resizable(false)
-            .frame(egui::Frame::new().fill(SIDE_BG).inner_margin(Margin::symmetric(0, 14)))
-            .show(ui, |ui| self.sidebar(ui, &s));
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(MAIN_BG).inner_margin(Margin { left: 36, right: 36, top: 24, bottom: 16 }))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.page {
-                    Page::Dashboard => self.page_dashboard(ui, &s),
-                    Page::Devices => self.page_devices(ui, &s),
-                    Page::Device(d) => self.page_device(ui, &s, d),
-                    Page::Settings => self.page_settings(ui, &s),
-                });
-            });
+        self.ac_shell(ui, &s);
     }
 }
 
 // ================================================================ pages
 
 impl GearHubApp {
-    fn nav_item(&mut self, ui: &mut egui::Ui, icon: Ico, label: &str, sel: bool) -> bool {
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
-        let p = ui.painter();
-        if sel {
-            let mut mesh = Mesh::default();
-            let a = Color32::from_rgba_unmultiplied(120, 90, 30, 130);
-            let b = Color32::from_rgba_unmultiplied(120, 90, 30, 0);
-            mesh.colored_vertex(r.left_top(), a);
-            mesh.colored_vertex(r.right_top(), b);
-            mesh.colored_vertex(r.right_bottom(), b);
-            mesh.colored_vertex(r.left_bottom(), a);
-            mesh.add_triangle(0, 1, 2);
-            mesh.add_triangle(0, 2, 3);
-            p.add(Shape::mesh(mesh));
-            p.rect_filled(Rect::from_min_size(r.min, Vec2::new(4.0, r.height())), 0.0, GOLD);
-        } else if resp.hovered() {
-            p.rect_filled(r, 0.0, Color32::from_rgb(40, 40, 40));
-        }
-        nav_icon(p, icon, Pos2::new(r.left() + 32.0, r.center().y), TXT);
-        p.text(Pos2::new(r.left() + 54.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(16.0), TXT);
-        resp.clicked()
-    }
-
-    fn nav_header(ui: &mut egui::Ui, t: &str) {
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.add_space(18.0);
-            ui.label(RichText::new(t).size(14.0).color(GOLD));
-        });
-        ui.add_space(2.0);
-    }
-
-    fn sidebar(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
-        ui.horizontal(|ui| {
-            ui.add_space(22.0);
-            let (r, _) = ui.allocate_exact_size(Vec2::new(5.0, 24.0), Sense::hover());
-            ui.painter().rect_filled(r, 0.0, RED);
-            ui.label(RichText::new("GearHub").size(20.0).strong().color(TXT));
-        });
-        ui.add_space(18.0);
-        let on_dev = matches!(self.page, Page::Devices) || matches!(self.page, Page::Device(d) if d != Dev::Cooler && d != Dev::Gpu);
-        if self.nav_item(ui, Ico::Home, "Pano", self.page == Page::Dashboard) {
-            self.page = Page::Dashboard;
-        }
-        if self.nav_item(ui, Ico::Devices, "Cihazlar", on_dev) {
-            self.page = Page::Devices;
-        }
-        Self::nav_header(ui, "Sistem");
-        if self.nav_item(ui, Ico::Cooler, "Sıvı Soğutma", self.page == Page::Device(Dev::Cooler)) {
-            self.page = Page::Device(Dev::Cooler);
-        }
-        if self.nav_item(ui, Ico::Devices, "Ekran Kartı", self.page == Page::Device(Dev::Gpu)) {
-            self.page = Page::Device(Dev::Gpu);
-        }
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            if self.nav_item(ui, Ico::Gear, "Ayarlar", self.page == Page::Settings) {
-                self.page = Page::Settings;
-            }
-            let t = s.aio.map(|a| a.liquid_c);
-            ui.horizontal(|ui| {
-                ui.add_space(22.0);
-                ui.label(RichText::new(t.map_or("Sıvı —".into(), |t| format!("Sıvı {t:.1} °C"))).size(13.5).color(temp_color(t)));
-            });
-            ui.add_space(4.0);
-            let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().line_segment([r.left_center() + Vec2::new(20.0, 0.0), r.right_center() - Vec2::new(10.0, 0.0)], Stroke::new(1.0, Color32::from_rgb(70, 70, 70)));
-        });
-    }
-
-    fn page_dashboard(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
-        ui.label(RichText::new("Pano").size(26.0).strong().color(TXT));
-        ui.add_space(14.0);
-        section_title(ui, "Sistem durumu");
-        let t = s.aio.map(|a| a.liquid_c);
-        let gt = s.gpu.as_ref().map(|g| g.temp_c as f32);
-        ui.columns(4, |c| {
-            c[3].push_id("g3", |ui| gauge(ui, gt, 20.0, 90.0, "Ekran kartı", "°C", gpu_temp_color(gt)));
-            c[0].push_id("g0", |ui| gauge(ui, t, 20.0, 70.0, "Sıvı sıcaklığı", "°C", temp_color(t)));
-            c[1].push_id("g1", |ui| {
-                let avg = s.aio.map(|a| (a.fan1_rpm as f32 + a.fan2_rpm as f32) / 2.0);
-                gauge(ui, avg, 0.0, 2500.0, "Radyatör fanları", "rpm", COOL)
-            });
-            c[2].push_id("g2", |ui| gauge(ui, s.aio.map(|a| a.pump_rpm as f32), 0.0, 3000.0, "Pompa", "rpm", GOOD));
-        });
-        if s.aio.is_none() && !s.aio_note.is_empty() {
-            ui.label(RichText::new(&s.aio_note).color(WARN));
-        }
-        ui.add_space(8.0);
-        egui::Frame::new().fill(ROW_BG).inner_margin(Margin::same(16)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new("Sıvı sıcaklığı · son 15 dakika").size(13.0).color(DIM));
-            temp_chart(ui, &s.temp_history, 150.0);
-        });
-        ui.add_space(16.0);
-        section_title(ui, "Pil durumu");
-        ui.columns(3, |c| {
-            for (i, (key, name, b)) in [("delta", "ROG DELTA II", s.headset), ("azoth", "ROG AZOTH", s.keyboard), ("gladius", "ROG GLADIUS III", s.mouse)].into_iter().enumerate() {
-                let ui = &mut c[i];
-                egui::Frame::new().fill(ROW_BG).inner_margin(Margin::same(14)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        self.photo(ui, key, Vec2::new(90.0, 64.0));
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(name).size(13.5).strong().color(TXT));
-                            big_battery(ui, b.as_ref());
-                        });
-                    });
-                });
-            }
-        });
-    }
-
-    fn page_devices(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
-        ui.label(RichText::new("Cihazlar").size(26.0).strong().color(TXT));
-        ui.add_space(24.0);
-        let tiles: [(Dev, &str, &str, bool, String); 5] = [
-            (Dev::Gpu, "gpu", "TUF-RTX3080", false, s.gpu.as_ref().map_or(String::new(), |g| format!("{} °C · %{}", g.temp_c, g.util_pct))),
-            (Dev::Cooler, "cooler", "CORSAIR H100i PLATINUM", false, s.aio.map_or(String::new(), |a| format!("{:.1} °C", a.liquid_c))),
-            (Dev::Keyboard, "azoth", "ROG AZOTH", true, battery_text(s.keyboard.as_ref()).0),
-            (Dev::Mouse, "gladius", "ROG GLADIUS III WIRELESS AIMPOINT", true, battery_text(s.mouse.as_ref()).0),
-            (Dev::Headset, "delta", "ROG DELTA II", true, battery_text(s.headset.as_ref()).0),
-        ];
-        let tile = Vec2::new(210.0, 250.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(14.0, 18.0);
-            for (d, key, name, wireless, sub) in tiles.iter() {
-                let (r, resp) = ui.allocate_exact_size(tile, Sense::click());
-                if resp.hovered() {
-                    ui.painter().rect_filled(r, CornerRadius::same(2), Color32::from_rgb(24, 24, 24));
-                }
-                let img_rect = Rect::from_min_size(r.min + Vec2::new(10.0, 10.0), Vec2::new(r.width() - 20.0, 170.0));
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(img_rect));
-                self.photo(&mut child, key, img_rect.size());
-                if *wireless {
-                    wireless_badge(ui.painter(), Pos2::new(img_rect.right() - 16.0, img_rect.bottom() - 10.0));
-                }
-                let galley = ui.painter().layout(name.to_string(), FontId::proportional(14.5), Color32::from_rgb(210, 210, 210), r.width() - 16.0);
-                let text_pos = Pos2::new(r.center().x - galley.size().x / 2.0, img_rect.bottom() + 12.0);
-                ui.painter().galley(text_pos, galley, TXT);
-                if !sub.is_empty() {
-                    ui.painter().text(Pos2::new(r.center().x, r.bottom() - 10.0), Align2::CENTER_BOTTOM, sub, FontId::proportional(13.0), DIM);
-                }
-                if resp.clicked() {
-                    self.page = Page::Device(*d);
-                }
-            }
-        });
-    }
-
-    fn device_header(&mut self, ui: &mut egui::Ui, name: &str, key: &str, bat: Option<&Battery>) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(name).size(28.0).strong().color(TXT));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if bat.is_some() {
-                    big_battery(ui, bat);
-                }
-                self.photo(ui, key, Vec2::new(110.0, 52.0));
-            });
-        });
-        ui.add_space(6.0);
-    }
-
-    fn page_device(&mut self, ui: &mut egui::Ui, s: &Snapshot, d: Dev) {
-        let mut tab = *self.tabs.get(&d).unwrap_or(&0);
-        match d {
-            Dev::Gpu => {
-                self.device_header(ui, "TUF-RTX3080", "none", None);
-                ac_tabs(ui, &["Durum", "Aydınlatma"], &mut tab);
-                match tab {
-                    0 => gpu_status(ui, s),
-                    _ => coming(ui, "Aydınlatma", &["Statik", "Nefes Alıp Verme", "Renk döngüsü", "Gökkuşağı"], "Kartın RGB ışıkları"),
-                }
-            }
-            Dev::Cooler => {
-                self.device_header(ui, "H100i PLATINUM", "none", None);
-                ac_tabs(ui, &["Soğutma", "Pompa", "Durum"], &mut tab);
-                match tab {
-                    0 => self.cooler_fans(ui, s),
-                    1 => self.cooler_pump(ui, s),
-                    _ => self.cooler_status(ui, s),
-                }
-            }
-            Dev::Keyboard => {
-                self.device_header(ui, "ROG AZOTH", "azoth", s.keyboard.as_ref());
-                ac_tabs(ui, &["Aydınlatma", "Güç", "Performans"], &mut tab);
-                match tab {
-                    0 => coming(ui, "Temel efektler", &["Statik", "Nefes Alıp Verme", "Renk döngüsü", "Tepkili", "Gökkuşağı", "Dalgacık", "Yıldızlı Gece", "Akar Kum", "Yağmur damlası"], "Renk, LED parlaklığı ve hız"),
-                    1 => power_tab(ui, s.keyboard.as_ref(), &["1 Dakika", "2 Dakika", "3 Dakika", "5 Dakika", "10 Dakika", "Kapalı"]),
-                    _ => {
-                        section_title(ui, "Performans");
-                        ac_row(ui, "Titreşim bastırma (Debounce) süresi", Some("Bu değerin çok yüksek ayarlanması tuş algılama sorunlarına neden olabilir."), |ui| disabled_combo(ui, "yakında"));
-                    }
-                }
-            }
-            Dev::Mouse => {
-                self.device_header(ui, "ROG GLADIUS III WIRELESS AIMPOINT", "gladius", s.mouse.as_ref());
-                ac_tabs(ui, &["Performans", "Aydınlatma", "Güç"], &mut tab);
-                match tab {
-                    0 => {
-                        section_title(ui, "Performans");
-                        ac_row(ui, "DPI kademeleri", Some("4 kademe · 100–36000 DPI"), |ui| disabled_combo(ui, "yakında"));
-                        ac_row(ui, "Yoklama hızı (Polling)", Some("125 / 250 / 500 / 1000 Hz"), |ui| disabled_combo(ui, "yakında"));
-                        ac_row(ui, "Açı düzeltme", None, |ui| {
-                            let mut off = false;
-                            toggle(ui, &mut off, false);
-                        });
-                    }
-                    1 => coming(ui, "Aydınlatma", &["Statik", "Nefes Alıp Verme", "Renk döngüsü", "Tepkili", "Pil"], "Logo · tekerlek · alt ışık bölgeleri"),
-                    _ => power_tab(ui, s.mouse.as_ref(), &["1 Dakika", "2 Dakika", "3 Dakika", "5 Dakika", "10 Dakika", "Kapalı"]),
-                }
-            }
-            Dev::Headset => {
-                self.device_header(ui, "ROG DELTA II", "delta", s.headset.as_ref());
-                ac_tabs(ui, &["Aydınlatma", "Güç"], &mut tab);
-                match tab {
-                    0 => coming(ui, "Aydınlatma", &["Statik", "Nefes Alıp Verme", "Yanıp sönme", "Renk döngüsü", "Gökkuşağı"], "Parlaklık ve renk"),
-                    _ => power_tab(ui, s.headset.as_ref(), &["2 Dakika", "3 Dakika", "5 Dakika", "10 Dakika", "15 Dakika", "Kapalı"]),
-                }
-            }
-        }
-        self.tabs.insert(d, tab);
-    }
-
     fn cooler_fans(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
         if s.corsair_running {
             ac_row(ui, "Corsair servisi açık", Some("Çakışma olmaması için GearHub soğutucuya ayar göndermiyor. Ayarlar sayfasından kapatabilirsin."), |_| {});
@@ -1051,48 +763,6 @@ impl GearHubApp {
         });
         ac_row(ui, "Cihaz yazılımı", None, |ui| {
             ui.label(RichText::new(s.aio_fw.clone().unwrap_or("—".into())).color(DIM));
-        });
-    }
-
-    fn page_settings(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
-        ui.label(RichText::new("Ayarlar").size(26.0).strong().color(TXT));
-        ui.add_space(14.0);
-        section_title(ui, "Genel");
-        let mut auto = self.autostart;
-        ac_row(ui, "Windows ile birlikte başlat", Some("Bilgisayar açılınca GearHub tepside başlar"), |ui| {
-            if toggle(ui, &mut auto, true) {
-                set_autostart(auto);
-            }
-        });
-        if auto != self.autostart {
-            self.autostart = autostart_enabled();
-        }
-        ac_row(ui, "Düşük pil bildirimi", Some("Pil %20 ve %10'un altına düşünce Windows bildirimi gösterilir"), |ui| {
-            let mut on = true;
-            toggle(ui, &mut on, false);
-        });
-        section_title(ui, "Corsair servisi");
-        let running = s.corsair_running;
-        let mut click = false;
-        ac_row(
-            ui,
-            if running { "Açık — soğutucuyu Corsair yönetiyor" } else { "Kapalı — soğutucuyu GearHub yönetiyor" },
-            Some("Corsair servisi açıkken GearHub soğutucuya ayar göndermez"),
-            |ui| {
-                if ui.button(if running { "Kapat (yönetici)" } else { "Geri aç" }).clicked() {
-                    click = true;
-                }
-            },
-        );
-        if click {
-            set_corsair_service(!running);
-            let _ = self.cmd.send(Cmd::Refresh);
-        }
-        section_title(ui, "Hakkında");
-        ac_row(ui, &format!("GearHub v{}", env!("CARGO_PKG_VERSION")), Some("Cihaz yazılımı (firmware) yüklemez; yalnızca belgelenmiş ayar komutlarını gönderir"), |ui| {
-            if ui.button("Şimdi yenile").clicked() {
-                let _ = self.cmd.send(Cmd::Refresh);
-            }
         });
     }
 
@@ -1162,33 +832,3 @@ impl GearHubApp {
     }
 }
 
-fn power_tab(ui: &mut egui::Ui, b: Option<&Battery>, sleep_opts: &[&str]) {
-    section_title(ui, "Kablosuz Güç Tasarrufu Seçenekleri");
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.add_space(30.0);
-        big_battery(ui, b);
-    });
-    ui.add_space(14.0);
-    ac_row(ui, "Pil bildirimi", Some("Pil %20 ve %10'un altına düşünce GearHub Windows bildirimi gösterir"), |ui| {
-        let mut on = true;
-        toggle(ui, &mut on, false);
-    });
-    ac_row(ui, "Uyku modundan önce boşta kalma süresi", Some(&format!("Seçenekler: {}", sleep_opts.join(", "))), |ui| disabled_combo(ui, "yakında"));
-}
-
-fn coming(ui: &mut egui::Ui, title: &str, effects: &[&str], extra: &str) {
-    section_title(ui, title);
-    ui.horizontal_wrapped(|ui| {
-        for e in effects {
-            egui::Frame::new()
-                .stroke(Stroke::new(1.0, Color32::from_rgb(70, 70, 70)))
-                .inner_margin(Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(*e).color(DIM));
-                });
-        }
-    });
-    ui.add_space(10.0);
-    ac_row(ui, extra, Some("Bu ayarlar cihaz üzerinde test edildikten sonra etkinleşecek"), |ui| disabled_combo(ui, "yakında"));
-}

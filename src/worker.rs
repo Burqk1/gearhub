@@ -117,6 +117,7 @@ pub struct Snapshot {
     pub gpu: Option<crate::gpu::GpuStats>,
     /// (seconds since start, GPU °C)
     pub gpu_history: Vec<(f32, f32)>,
+    pub sys: crate::sys::SysStats,
     pub updated: Option<Instant>,
 }
 
@@ -148,6 +149,8 @@ pub fn corsair_running() -> bool {
 pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
     let Ok(mut api) = hidapi::HidApi::new() else { return };
     let gpu = crate::gpu::Gpu::init();
+    let mut sampler = crate::sys::Sampler::default();
+    sampler.read();
     let start = Instant::now();
     let mut seq: u8 = 1;
     let mut next_seq = move || {
@@ -253,6 +256,7 @@ pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
             snap.gpu_history.retain(|&(x, _)| t - x <= HISTORY.as_secs_f32());
             snap.gpu = Some(g);
         }
+        snap.sys = sampler.read();
         snap.updated = Some(Instant::now());
         shared.publish(&snap);
     }

@@ -30,11 +30,51 @@ fn candidates(name: &str) -> Vec<PathBuf> {
     v
 }
 
+/// Tile pictures AC shows on its "Cihazlar" page (black + white product pairs).
+fn tile_sources() -> Vec<(&'static str, Vec<PathBuf>)> {
+    let mut v = Vec::new();
+    if let Some(la) = std::env::var_os("LOCALAPPDATA") {
+        let pp = PathBuf::from(la).join(r"Packages\B9ECED6F.ArmouryCrate_qmba6cd70vzyy\LocalState\ProductPNG");
+        for (key, part) in [("tile_mouse", "90MP02Y0-BMUA00"), ("tile_kb", "90MP0316-BKUA00"), ("tile_hs", "90YH03W0-BHUA00")] {
+            v.push((key, vec![pp.join(format!("{part}_crop.png")), pp.join(format!("{part}.png"))]));
+        }
+    }
+    for (key, rel) in [
+        ("omni", r"DevicePlugin\Assets\Omni Receiver_1.png"),
+        ("mb_line", r"ArmouryCrate.Console.Uwp.CommonControl\Assets\ROG\06_Devices\ac_device default_img_motherboard.png"),
+        ("gpu_line", r"ArmouryCrate.Console.Uwp.CommonControl\Assets\ROG\06_Devices\ac_device default_img_graphic card.png"),
+        ("kb_line", r"ArmouryCrate.Console.Uwp.CommonControl\Assets\ROG\06_Devices\ac_device default_img_keyboard.png"),
+        ("mouse_line", r"ArmouryCrate.Console.Uwp.CommonControl\Assets\ROG\06_Devices\ac_device default_img_mouse.png"),
+        ("hs_line", r"ArmouryCrate.Console.Uwp.CommonControl\Assets\ROG\06_Devices\ac_device default_img_headset.png"),
+        ("aio_line", r"ArmouryCrate.Console.Uwp.CommonControl\Assets\ROG\06_Devices\ac_device default_img_aio cooler.png"),
+        ("bg_lu", r"ArmouryCrate.Console.Uwp.Core\Assets\Twentieth\ac_common_background_lu.png"),
+        ("bg_rd", r"ArmouryCrate.Console.Uwp.Core\Assets\Twentieth\ac_common_background_rd.png"),
+        ("feat_playground", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_featureset_img_playground.png"),
+        ("feat_intelligent", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_featureset_img_intelligent.png"),
+        ("feat_content", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_featureset_img_content.png"),
+        ("theme_rog", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_settings_img_rogtheme.png"),
+        ("theme_tuf", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_settings_img_tuftheme.png"),
+        ("theme_asus", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_settings_img_asustheme.png"),
+        ("theme_proart", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_settings_img_proarttheme.png"),
+        ("theme_20th", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_settings_img_20th.png"),
+        ("theme_light", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_settings_img_lighttheme.png"),
+        ("theme_sys", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_settings_img_follow system.png"),
+        ("ac_logo", r"ArmouryCrate.Console.Uwp.Core\Assets\AC Logo.png"),
+    ] {
+        if let Some(p) = crate::icons::package_file(rel) {
+            v.push((key, vec![p]));
+        }
+    }
+    v
+}
+
 pub fn spawn_loader(max_w: u32) -> Receiver<Loaded> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        for &(key, name) in DEVICES {
-            let Some(path) = candidates(name).into_iter().find(|p| p.exists()) else { continue };
+        let mut all: Vec<(&'static str, Vec<PathBuf>)> = DEVICES.iter().map(|&(k, n)| (k, candidates(n))).collect();
+        all.extend(tile_sources());
+        for (key, cands) in all {
+            let Some(path) = cands.into_iter().find(|p| p.exists()) else { continue };
             let Ok(img) = image::open(&path) else { continue };
             let img = img.to_rgba8();
             let (w, h) = img.dimensions();
@@ -48,7 +88,10 @@ pub fn spawn_loader(max_w: u32) -> Receiver<Loaded> {
                     y1 = y1.max(y);
                 }
             }
-            let img = if x1 > x0 && y1 > y0 {
+            // Backgrounds are full-canvas overlays: keep their framing.
+            let full = key.starts_with("bg_");
+            let max_w = if full { 1600 } else { max_w };
+            let img = if !full && x1 > x0 && y1 > y0 {
                 image::imageops::crop_imm(&img, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image()
             } else {
                 img

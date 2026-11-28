@@ -5,6 +5,10 @@ mod app;
 mod config;
 mod devices;
 mod gpu;
+mod icons;
+mod sys;
+mod acui;
+mod games;
 mod hid;
 mod images;
 mod probe;
@@ -41,12 +45,35 @@ fn already_running() -> bool {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |s: &str| args.iter().any(|a| a == s);
-    let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v") || has("batt");
+    let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v") || has("batt") || has("navicons") || has("svgpng");
 
     if cli {
         unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
         println!("GearHub {}", env!("CARGO_PKG_VERSION"));
-        let r = if has("batt") {
+        let r = if has("svgpng") {
+            let a: Vec<String> = std::env::args().collect();
+            match icons::rasterize(std::path::Path::new(&a[2]), 600) {
+                Some(img) => {
+                    let mut buf = image::RgbaImage::new(img.size[0] as u32, img.size[1] as u32);
+                    for (i, px) in img.pixels.iter().enumerate() {
+                        let [r, g, b, al] = px.to_array();
+                        buf.put_pixel((i % img.size[0]) as u32, (i / img.size[0]) as u32, image::Rgba([r, g, b, al]));
+                    }
+                    buf.save(&a[3]).map_err(|e| anyhow::anyhow!("{e}"))
+                }
+                None => Err(anyhow::anyhow!("svg okunamadi")),
+            }
+        } else if has("navicons") {
+            match acui::nav_paths() {
+                Some(v) => {
+                    for (i, p) in v.iter().enumerate() {
+                        println!("A{i}: {}", &p[..p.len().min(60)]);
+                    }
+                    Ok(())
+                }
+                None => Err(anyhow::anyhow!("AC paketi / ikon yollari bulunamadi")),
+            }
+        } else if has("batt") {
             (|| -> Result<()> {
                 let mut api = hidapi::HidApi::new()?;
                 for i in 0..3 {
@@ -78,7 +105,7 @@ fn main() {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("GearHub")
-            .with_inner_size([1280.0, 800.0])
+            .with_inner_size([1552.0, 866.0])
             .with_min_inner_size([980.0, 640.0])
             .with_visible(start_visible)
             .with_icon(icon),
