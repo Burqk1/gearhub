@@ -1,0 +1,50 @@
+# Device protocols (implementation notes)
+
+Written from the public sources below; our Rust code is an independent
+implementation. P0 = first byte after the HID report ID.
+
+Sources (pinned): liquidctl `292dc56136` (GPL-3.0+) hydro_platinum.py ·
+OpenRGB `9c8911c688` (GPL-2.0+) AsusAuraUSBController · G-Helper `f4b1435fec`
+(GPL-3.0) Peripherals · libratbag `1aec93b2f8` (MIT) asus.c.
+
+## FORBIDDEN
+Only the opcodes listed here may ever be sent. Never send firmware/bootloader
+commands. ASUS: allowed = `12 xx` (reads), `50 02`, `50 03`, `50 55`, `51 xx`,
+`C0 81`. **`50 40` on Delta II = factory reset — never send.** Corsair
+lighting-enable packets only verbatim.
+
+## Verified on the owner's PC (2026-11-28, read-only probe)
+| Device | Collection used | Result |
+|---|---|---|
+| Gladius III WL AimPoint 0B05:1A72 | if0, UP FF01, unnumbered, write 65 | `12 07`, `12 00`, `12 04 00/02` OK |
+| Azoth via OMNI 0B05:1ACE | if2, UP FF00, report 0x02, write 64 | `12 01`, `12 00` OK |
+| Delta II 0B05:1AFA | if3, UP FF00, report 0xCC, write 64 | `12 07`, `12 08` OK |
+| Aura ARGB 0B05:18A5 | if0, UP FF72, report 0xEC, write 65 | `EC 82` → AULA2-S433-0101, `EC B0` → 4 headers |
+| H100i Platinum 1B1C:0C18 | if0, UP FF00 | found; not queried yet (Corsair.Service running) |
+
+## Corsair H100i Platinum (1B1C:0C18)
+- Unnumbered 64-byte reports; every write is followed by one 64-byte read; drain before write.
+- P0=`3F`, P1=`(seq<<3)|low3` (seq 1..31 cycling), P2=command (cooling), P63=CRC-8 (poly 0x07, init 0, no reflect) over P1..P62. Reply CRC over P1..P63 == 0.
+- Status: low3=0, P2=`FF`. Liquid °C = P8 + P7/255; fan1 duty P14 rpm LE P15..16; fan2 duty P21 rpm P22..23; pump duty P28 rpm P29..30.
+- Set cooling (full state every time): low3=0, P2=`14`, P3..P10=`00 FF 05 FF FF FF FF FF`; fan1 mode P0x0B duty P0x10; fan2 mode P0x11 duty P0x16 (mode 0 curve, 2 fixed; duty=round(pct*2.55)); pump P0x17 (0 quiet,1 balanced,2 extreme); P0x1D=7; fan1 curve P0x1E..0x2B, fan2 P0x2C..0x39 (7×(°C, duty)), monotonic, failsafe (60°C,100%).
+- Lighting: 24 LEDs, BGR, packets low3=4/5/6 (20 LEDs each, data at P2); enable packets low3=1/2/3 sent verbatim once after init (see liquidctl L333-340).
+- Re-initialise (set cooling) after every power-on / resume.
+
+## Gladius III Wireless AimPoint (1A72 dongle / 1A70 wired)
+- if0 UP FF01, unnumbered, 64-byte payload; reply echoes P0..P1; `FF AA` = NAK/asleep. 300 ms timeout, 3 retries.
+- Reads: `12 07` battery (P4 %, P5 power-off, P6 low-bat %, P9 charging) · `12 00` (P10 profile, P11 DPI stage, FW dongle P16.P15.P14) · `12 04 02` DPI u16 LE at P4+4i (dpi = v*50+50) · `12 04 03` stage colors RGB at P4+3i · `12 04 00` (P12&7 polling 0..3=125/250/500/1000, P14 debounce, P16 angle snap, P18..19 angle tune) · `12 06` (P7 lift-off) · `12 03 <zone>` lighting.
+- Writes: profile `50 02 <0..4>` · stage `51 31 09 00 <1..4>` · DPI `51 31 <stage> 00 <lo> <hi> R G B` · polling `51 31 04 00 <0..3>` · debounce `51 31 05 00 <0..7>` · angle snap `51 31 06 00 <0/1>` · lift-off `51 35 FF 00 FF <0/1>` · lighting `51 28 <zone> 00 <mode> <bright> R G B <dir> <rand> <speed>` · energy `51 37 00 00 <off> 00 <lowbat>` · **save `50 03`**.
+
+## Azoth via OMNI receiver (0B05:1ACE)
+- Keyboard collection: if2 UP FF00, report ID 0x02, 64 bytes incl. ID (63 payload). Mouse collection UP FF01 report 0x03. Receiver UP FF02(?) report 0x01: `01 A0 00 00` lists paired PIDs.
+- Reads: `12 01` battery (P5 %, P8 charging) · `12 00` (P10 profile 1..6 where 6=0, P9 effect, F1=direct).
+- Writes: profile `51 00 00 00 <p>` · effect `51 2C <mode> 00 <speed> <bright%> <colormode> <dir> 02 RGB1 RGB2 RGB3` · per-key `C0 81 <n> 00 (led R G B)×n` (≤14 over OMNI) · save lighting `50 55` · energy `51 37 00 00 <lowbat>`, `51 38 00 00 <off>`.
+
+## Delta II (0B05:1AFA)
+- if3 UP FF00, report 0xCC, 64 bytes; echo P0..P1; `FF AA` NAK.
+- Reads: `12 07` (P4 sleep, P5 battery %, P6 low-bat) · `12 08` charging P4 · `12 03`/`12 13` lighting.
+- Writes: lighting `51 28 00 00 <mode1-5> <bright> R G B` · light on/off `51 10 00 00 01/00` · EQ `41 03/04/06` · sidetone `41 11`, `61 11` · energy `51 37 00 00 <sleep> <lowbat> <prompt>`. **Never `50 40`.**
+
+## Aura addressable ARGB (0B05:18A5)
+- Report 0xEC, 65-byte buffer incl. ID. `EC 82` FW string; `EC B0` config table (table[2] = header count; LED count not reported).
+- Effect `EC 3B <ch> 00 <mode> R G B` (0 off,1 static,2 breathing,…,0xFF direct); direct `EC 40 <ch|flags> <offset> <n≤20> RGB×n` (0x80 apply on last packet, 0x10 offset>255). Save `EC 3F 55` unconfirmed on 18A5.
