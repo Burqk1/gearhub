@@ -257,4 +257,4 @@ How the nav icons were found: `resources.pri` was dumped with `makepri dump /dt 
 
 ## Appendix A: nav icon path data
 
-Not stored in the repo (ASUS artwork). GearHub extracts the 38 paths from the local ArmouryCrate.dll at runtime (src/acui.rs, nav_paths) and caches them in %APPDATA%\GearHubcnav-<version>.txt. Run `gearhub navicons` to print them.
+Not stored in the repo (ASUS artwork). GearHub extracts the 38 paths from the local ArmouryCrate.dll at runtime (src/acui.rs, nav_paths) and caches them in %APPDATA%\GearHub\acnav-<version>.txt. Run `gearhub navicons` to print them.
