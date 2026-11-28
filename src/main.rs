@@ -39,12 +39,21 @@ fn already_running() -> bool {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |s: &str| args.iter().any(|a| a == s);
-    let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v");
+    let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v") || has("batt");
 
     if cli {
         unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
         println!("GearHub {}", env!("CARGO_PKG_VERSION"));
-        let r = if has("aio-quiet") {
+        let r = if has("batt") {
+            (|| -> Result<()> {
+                let mut api = hidapi::HidApi::new()?;
+                for i in 0..3 {
+                    let _ = api.refresh_devices();
+                    println!("tur {i}: fare {:?} klavye {:?} kulaklik {:?}", devices::mouse_battery(&api), devices::keyboard_battery(&api), devices::headset_battery(&api));
+                }
+                Ok(())
+            })()
+        } else if has("aio-quiet") {
             aio_quiet()
         } else if has("aio") {
             hidapi::HidApi::new().map_err(Into::into).and_then(|api| aio::print_status(&api))

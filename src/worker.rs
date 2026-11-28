@@ -20,6 +20,54 @@ pub enum Cmd {
     Fast(bool),
 }
 
+/// Battery reading. `live == false` means the device is asleep / out of range
+/// and the value is the last one we saw (Armoury Crate shows it the same way).
+#[derive(Clone, Copy, Debug)]
+pub struct Battery {
+    pub pct: u8,
+    pub charging: bool,
+    pub live: bool,
+}
+
+#[derive(Default)]
+struct BatTrack {
+    last: Option<Battery>,
+    warned_at: u8, // lowest threshold already notified (100 = none)
+}
+
+impl BatTrack {
+    fn update(&mut self, name: &str, read: Option<(u8, bool)>) -> Option<Battery> {
+        match read {
+            Some((pct, charging)) => {
+                let b = Battery { pct, charging, live: true };
+                if charging || pct > 25 {
+                    self.warned_at = 100;
+                } else {
+                    for th in [10u8, 20] {
+                        if pct <= th && self.warned_at > th {
+                            notify(&format!("{name} pili azaldı: %{pct}"), "Şarja takmayı unutma.");
+                            self.warned_at = th;
+                            break;
+                        }
+                    }
+                }
+                self.last = Some(b);
+            }
+            None => {
+                if let Some(b) = self.last.as_mut() {
+                    b.live = false;
+                }
+            }
+        }
+        self.last
+    }
+}
+
+pub fn notify(title: &str, text: &str) {
+    use tauri_winrt_notification::Toast;
+    let _ = Toast::new(Toast::POWERSHELL_APP_ID).title(title).text1(text).show();
+}
+
 #[derive(Default, Clone)]
 pub struct Snapshot {
     pub aio: Option<aio::Status>,
@@ -27,9 +75,9 @@ pub struct Snapshot {
     pub aio_note: String,
     pub aio_fw: Option<String>,
     pub corsair_running: bool,
-    pub mouse: Option<(u8, bool)>,
-    pub keyboard: Option<(u8, bool)>,
-    pub headset: Option<(u8, bool)>,
+    pub mouse: Option<Battery>,
+    pub keyboard: Option<Battery>,
+    pub headset: Option<Battery>,
     /// (seconds since start, liquid °C)
     pub temp_history: Vec<(f32, f32)>,
     pub updated: Option<Instant>,
@@ -75,6 +123,7 @@ pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
     let mut corsair_checked: Option<Instant> = None;
     let mut battery_at: Option<Instant> = None;
     let mut snap = Snapshot::default();
+    let (mut t_mouse, mut t_kb, mut t_hs) = (BatTrack { warned_at: 100, ..Default::default() }, BatTrack { warned_at: 100, ..Default::default() }, BatTrack { warned_at: 100, ..Default::default() });
 
     loop {
         let wait = if fast { FAST } else { SLOW };
@@ -146,9 +195,9 @@ pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
         }
 
         if force_battery || battery_at.map_or(true, |t| t.elapsed() >= BATTERY_EVERY) {
-            snap.mouse = devices::mouse_battery(&api);
-            snap.keyboard = devices::keyboard_battery(&api);
-            snap.headset = devices::headset_battery(&api);
+            snap.mouse = t_mouse.update("Fare", devices::mouse_battery(&api));
+            snap.keyboard = t_kb.update("Klavye", devices::keyboard_battery(&api));
+            snap.headset = t_hs.update("Kulaklık", devices::headset_battery(&api));
             battery_at = Some(Instant::now());
         }
         snap.updated = Some(Instant::now());
