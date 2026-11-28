@@ -90,14 +90,18 @@ impl GearHubApp {
         let top = ui.cursor().min;
         match d {
             Dev::Keyboard => {
+                if !self.kb_req {
+                    self.kb_req = true;
+                    let _ = self.cmd.send(Cmd::Keyboard(crate::worker::KbOp::Read));
+                }
                 self.dev_header(ui, "ROG AZOTH", true, Some("Default Profile"));
                 tab_strip(ui, &["Tuşlar", "Aydınlatma", "Kontrol Düğmesi", "OLED", "Güç", "Gear Link", "Performans", "Aygıt Yazılımı Güncellemesi"], &mut tab, false);
                 match tab {
                     0 => self.kb_keys(ui),
-                    1 => self.lighting(ui, d, KB_FX, true),
+                    1 => self.kb_lighting(ui, s),
                     2 => self.kb_knob(ui),
                     3 => self.kb_oled(ui),
-                    4 => self.power(ui, d, s.keyboard.as_ref(), &["1 Dakika", "2 Dakika", "3 Dakika", "5 Dakika", "10 Dakika", "Asla"], 2),
+                    4 => self.kb_power(ui, s),
                     5 => gear_link(ui),
                     6 => {
                         let mut i = self.dsel(d, "debounce", 2);
@@ -111,7 +115,7 @@ impl GearHubApp {
                     }
                     _ => firmware_tab(ui),
                 }
-                if !s.keyboard.map_or(false, |b| b.live) && tab != 5 && tab != 7 {
+                if !s.keyboard.map_or(false, |b| b.live) && !(s.kb_cfg.is_some() && s.kb_err.is_empty()) && tab != 5 && tab != 7 {
                     offline_overlay(ui, top, "Cihaz ayarlarını değiştirmeden önce, cihazınızın aktif olduğundan ve RF 2,4 GHz moduna ayarlandığından emin olun.\n\n1. Klavyeyi uyandırmak için bir tuşa basın.\n2. ROG Omni Alıcı'nın takılı olduğundan emin olun.");
                 }
             }
@@ -130,7 +134,7 @@ impl GearHubApp {
                     4 => self.mouse_power(ui, d, s.mouse.as_ref()),
                     _ => firmware_tab(ui),
                 }
-                if !s.mouse.map_or(false, |b| b.live) && tab != 5 {
+                if !s.mouse.map_or(false, |b| b.live) && !(s.mouse_cfg.is_some() && s.mouse_err.is_empty()) && tab != 5 {
                     offline_overlay(ui, top, "Aygıt ayarlarınızı değiştirmeden önce farenizin açıldığından ve RF 2.4GHz moduna getirildiğinden emin olun.");
                 }
             }
@@ -744,10 +748,14 @@ impl GearHubApp {
             });
             self.dset_flag(d, "powersave", ps);
         }
-        if d != Dev::Headset {
-            self.preview_note(ui);
-        } else {
-            ui.label(RichText::new("Uyku süresi kulaklığa anında uygulanır.").font(f_reg(12.0)).color(acui::DESC));
+        match d {
+            Dev::Headset => {
+                ui.label(RichText::new("Uyku süresi kulaklığa anında uygulanır.").font(f_reg(12.0)).color(acui::DESC));
+            }
+            Dev::Keyboard => {
+                ui.label(RichText::new("Uyku süresi klavyeye anında uygulanır. Aydınlatma uyarısı ve güç tasarrufu modu henüz önizleme.").font(f_reg(12.0)).color(acui::DESC));
+            }
+            _ => self.preview_note(ui),
         }
     }
 
@@ -960,8 +968,57 @@ impl GearHubApp {
         self.dset_flag(d, "light_on", on);
         ui.add_space(14.0);
         self.fx_with_panel(ui, d, fx, on, color_opts);
-        if d != Dev::Mouse && d != Dev::Headset {
+        if d != Dev::Mouse && d != Dev::Headset && d != Dev::Keyboard {
             self.preview_note(ui);
+        }
+    }
+
+    /// Keyboard lighting (AZOTH): the 10 AC effects map 1:1 to firmware ids 0..9.
+    fn kb_lighting(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
+        use crate::control::{keyboard::Speed, Rgb};
+        let d = Dev::Keyboard;
+        const COLS: [(u8, u8, u8); 7] = [(255, 0, 255), (0, 0, 255), (0, 255, 255), (0, 255, 0), (255, 255, 0), (255, 128, 0), (255, 0, 0)];
+        if !s.kb_err.is_empty() {
+            ui.label(RichText::new(&s.kb_err).font(f_semi(13.0)).color(Color32::from_rgb(0xFF, 0x1F, 0x5A)));
+        }
+        if let Some(c) = &s.kb_cfg {
+            let k = self.dkey(d, "fx");
+            if !self.sel.contains_key(k) && (c.state.effect as usize) < KB_FX.len() {
+                self.dset(d, "fx", c.state.effect as usize);
+            }
+        }
+        let state = |me: &mut Self| (me.dsel(d, "fx", 4), me.dsel(d, "color", 6), me.dsel(d, "bright", 2), me.dsel(d, "speed", 1), me.dflag(d, "light_on", true));
+        let before = state(self);
+        self.lighting(ui, d, KB_FX, true);
+        let after = state(self);
+        if before != after && s.kb_cfg.is_some() {
+            let (fx, ci, br, sp, on) = after;
+            let uses_color = matches!(KB_FX[fx.min(KB_FX.len() - 1)].1, "static" | "breathing" | "recative" | "ripple" | "starrynight" | "rain");
+            let (r, g, b) = if uses_color { COLS[ci.min(6)] } else { (0, 0, 0) };
+            let speed = [Speed::Slow, Speed::Normal, Speed::Fast][sp.min(2)];
+            let bright = if on { (br.min(4) * 25) as u8 } else { 0 };
+            let _ = self.cmd.send(Cmd::Keyboard(crate::worker::KbOp::Effect(fx.min(9) as u8, speed, bright, Rgb::new(r, g, b))));
+        }
+        ui.label(RichText::new(if s.kb_cfg.is_some() { "Aydınlatma değişiklikleri klavyeye anında uygulanır ve kaydedilir." } else { "Klavye ayarları okunuyor..." }).font(f_reg(12.0)).color(acui::DESC));
+    }
+
+    /// Keyboard Güç tab with the live sleep timer (`51 38`, verified).
+    fn kb_power(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
+        let d = Dev::Keyboard;
+        const IDS: [u8; 6] = [0, 1, 2, 3, 4, 0xFF];
+        if !s.kb_err.is_empty() {
+            ui.label(RichText::new(&s.kb_err).font(f_semi(13.0)).color(Color32::from_rgb(0xFF, 0x1F, 0x5A)));
+        }
+        if let Some(c) = &s.kb_cfg {
+            if let Some(i) = IDS.iter().position(|x| *x == c.power.1) {
+                self.dset(d, "sleep", i);
+            }
+        }
+        let before = self.dsel(d, "sleep", 2);
+        self.power(ui, d, s.keyboard.as_ref(), &["1 Dakika", "2 Dakika", "3 Dakika", "5 Dakika", "10 Dakika", "Asla"], 2);
+        let after = self.dsel(d, "sleep", 2);
+        if before != after && s.kb_cfg.is_some() {
+            let _ = self.cmd.send(Cmd::Keyboard(crate::worker::KbOp::Sleep(IDS[after.min(5)])));
         }
     }
 

@@ -100,7 +100,22 @@ fn main() {
                         println!("once: {:?}", k.read_power()?);
                         println!("geri okunan uyku id: {}", k.set_sleep(id)?);
                     }
-                    _ => println!("kullanim: gearhub kb read | kb sleep <0-4|255>"),
+                    Some("save") => {
+                        k.save_lighting()?;
+                        println!("50 55 kaydet: tamam; durum {:?}", k.read_state()?);
+                    }
+                    Some("fx") => {
+                        // kb fx <mode> <slow|normal|fast> <bright> <r> <g> <b>
+                        let n = |i: usize| -> Result<u8> { Ok(a.get(i).ok_or_else(|| anyhow::anyhow!("arguman eksik"))?.parse()?) };
+                        let sp = match a.get(4).map(String::as_str) {
+                            Some("slow") => control::keyboard::Speed::Slow,
+                            Some("fast") => control::keyboard::Speed::Fast,
+                            _ => control::keyboard::Speed::Normal,
+                        };
+                        println!("once: {:?}", k.read_state()?);
+                        println!("geri okunan: {:?}", k.set_effect(n(3)?, sp, n(5)?, control::Rgb::new(n(6)?, n(7)?, n(8)?))?);
+                    }
+                    _ => println!("kullanim: gearhub kb read | kb sleep <0-4|255> | kb fx <mod> <slow|normal|fast> <parlaklik> <r> <g> <b>"),
                 }
                 Ok(())
             })()

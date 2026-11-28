@@ -22,6 +22,38 @@ pub enum Cmd {
     Mouse(MouseOp),
     /// Headset write (verified on DELTA II), followed by a read-back.
     Headset(HeadsetOp),
+    /// Keyboard write (verified on AZOTH via OMNI), followed by a read-back.
+    Keyboard(KbOp),
+}
+
+#[derive(Clone, Debug)]
+pub enum KbOp {
+    Read,
+    Sleep(u8),
+    Effect(u8, crate::control::keyboard::Speed, u8, crate::control::Rgb),
+}
+
+#[derive(Clone, Debug)]
+pub struct KbCfg {
+    pub state: crate::control::keyboard::KbState,
+    /// (battery %, sleep id, charging)
+    pub power: (u8, u8, bool),
+}
+
+fn kb_op(api: &hidapi::HidApi, op: &KbOp) -> anyhow::Result<KbCfg> {
+    let k = crate::control::keyboard::Keyboard::open(api)?;
+    match op {
+        KbOp::Read => {}
+        KbOp::Sleep(id) => {
+            k.set_sleep(*id)?;
+        }
+        KbOp::Effect(mode, speed, bright, rgb) => {
+            k.set_effect(*mode, *speed, *bright, *rgb)?;
+            // persist (`50 55`, verified)
+            k.save_lighting()?;
+        }
+    }
+    Ok(KbCfg { state: k.read_state()?, power: k.read_power()? })
 }
 
 #[derive(Clone, Debug)]
@@ -202,6 +234,8 @@ pub struct Snapshot {
     pub mouse_err: String,
     pub hs_cfg: Option<HeadsetCfg>,
     pub hs_err: String,
+    pub kb_cfg: Option<KbCfg>,
+    pub kb_err: String,
     pub updated: Option<Instant>,
 }
 
@@ -273,6 +307,24 @@ pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
             Ok(Cmd::Fast(f)) => {
                 fast = f;
                 force_battery = f;
+            }
+            Ok(Cmd::Keyboard(op)) => {
+                let _ = api.refresh_devices();
+                match kb_op(&api, &op) {
+                    Ok(c) => {
+                        snap.kb_cfg = Some(c);
+                        snap.kb_err.clear();
+                    }
+                    Err(e) => {
+                        snap.kb_err = if crate::control::is_nak(&e) || format!("{e:#}").contains("profil degeri") {
+                            "Klavye uykuda: uyandırmak için bir tuşa basın.".into()
+                        } else {
+                            format!("{e:#}")
+                        };
+                    }
+                }
+                shared.publish(&snap);
+                continue;
             }
             Ok(Cmd::Headset(op)) => {
                 let _ = api.refresh_devices();

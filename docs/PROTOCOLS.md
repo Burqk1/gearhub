@@ -88,3 +88,13 @@ Still unverified (UI preview only): lift-off distance, button remapping, sleep t
 GearHub v0.7.3 uses these in the headset Aydınlatma and Güç tabs.
 
 AZOTH (via OMNI): not tested yet, because the keyboard was asleep and every `12 01` returned `FF AA`. While the keyboard sleeps, `12 00` is answered by the receiver with an almost empty frame (P4=08, P6=07, the rest 00). In that case `parse_state` correctly rejects profile 0. AC's saved effect for the current profile (`ProgramData\ASUS\ArmourySDK\Keyboard\ROG AZOTH\<serial>\EffectInfomation_Profile6.xml`) is wave (id 4), brightness 50, speed 1, with the default 7-stop gradient. Use it to restore the keyboard after effect tests.
+
+## Hardware verification log: AZOTH via OMNI (2026-11-28, keyboard awake)
+
+- `12 00` reply: P9 = effect id (4 = wave, matching AC's saved Profile6), P10 = 6, which is profile 0 internally. While the keyboard sleeps, only the receiver answers, with P8..P10 = 0.
+- `12 01` reply: P5 = battery (0x27 = 39 %, matching AC), P6 = sleep id (2 = 3 min, matching AC). This confirms the P6 offset that was previously based only on a G-Helper comment.
+- Sleep `51 38`: id 2→3→2 (3→5→3 min) read back correctly. Write echoes work through OMNI, which resolves risk #1.
+- Effect: wave(4)→static red(0)→wave(4); the effect id read back each time. Colours and speed cannot be read back.
+- `50 55` (save lighting): OK.
+
+GearHub v0.8.0 uses these setters in the keyboard Aydınlatma (10 effects → ids 0..9) and Güç (sleep) tabs.
