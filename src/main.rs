@@ -316,6 +316,18 @@ fn main() {
     }
 
     if already_running() {
+        // started again by hand: ask the running copy to show its window
+        if !has("tray") {
+            use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+            let name: Vec<u16> = app::SHOW_EVENT.encode_utf16().chain(std::iter::once(0)).collect();
+            unsafe {
+                let ev = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
+                if !ev.is_null() {
+                    SetEvent(ev);
+                    windows_sys::Win32::Foundation::CloseHandle(ev);
+                }
+            }
+        }
         return;
     }
     // "tray" = started by Windows at logon: stay hidden in the tray.

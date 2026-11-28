@@ -2,7 +2,13 @@
 
 GearHub, ASUS Armoury Crate ile Corsair iCUE servisinin yerine geçen tek dosyalık bir Windows uygulamasıdır. Rust ile yazıldı. Tepside sessizce çalışır, açıldığında Armoury Crate'in arayüzünü birebir taklit eden bir pencere gösterir ve ayarları doğrudan cihazlara USB HID üzerinden yazar.
 
-Armoury Crate bu bilgisayarda yaklaşık 25 süreç ve 400 MB bellek kullanıyordu. GearHub tek bir süreçtir.
+Ölçülen fark (ayrıntılar [Performans](#performans) bölümünde):
+
+| | Armoury Crate | GearHub (tepside) |
+|---|---|---|
+| Süreç | 24 | 1 |
+| Bellek (çalışan küme) | ~685 MB | ~10 MB |
+| Arka plan CPU | ~49 ms/sn | ~0,4 ms/sn |
 
 > Bu proje sahibinin kendi donanımı için yazıldı. Aşağıdaki cihazlar dışındaki modeller desteklenmez; başka bir cihazla denenmemiştir.
 
@@ -17,6 +23,7 @@ Armoury Crate bu bilgisayarda yaklaşık 25 süreç ve 400 MB bellek kullanıyor
 - [Dosya konumları](#dosya-konumları)
 - [Mimari](#mimari)
 - [Arayüz ve ASUS görselleri](#arayüz-ve-asus-görselleri)
+- [Performans](#performans)
 - [Bilinen sınırlamalar](#bilinen-sınırlamalar)
 - [Belgeler](#belgeler)
 - [Lisans ve kaynaklar](#lisans-ve-kaynaklar)
@@ -249,6 +256,42 @@ ASUS'a ait hiçbir görsel, simge veya yazı tipi bu depoda yoktur. GearHub bunl
 - **`ProgramData\ASUS\ROG Live Service\DeviceContent`:** ürün fotoğrafları.
 
 Bu dosyalar yoksa ilgili yerlerde yedek çizimler veya boş alan görünür; cihaz kontrolü etkilenmez. `.gitignore` tüm `*.png` dosyalarını dışarıda tutar.
+
+## Performans
+
+Ölçüm tarihi: 28.11.2026. Sistem: i7-9700K (8 çekirdek, 3,6 GHz), 32 GB RAM, RTX 3080, Windows 11. GearHub 0.9.1, Armoury Crate aynı anda çalışırken ve aynı zaman aralığında ölçüldü.
+
+### Boşta (yalnızca tepsi)
+
+| Ölçüt | Armoury Crate | GearHub |
+|---|---|---|
+| Süreç sayısı | 24 | 1 |
+| İş parçacığı | ~870 | 7 |
+| Tanıtıcı (handle) | ~15 900 | ~350 |
+| Çalışan küme (working set) | ~685 MB | ort. 9,7 MB, en çok 11,3 MB (2 dk) |
+| Özel bellek (commit) | ~2 313 MB | ~172 MB |
+| CPU | ~49 ms/sn (%0,62 tüm çekirdekler) | ~0,4 ms/sn (%0,005) |
+
+### GearHub'ın diğer durumları
+
+| Durum | Sonuç |
+|---|---|
+| Tepside başlatma (süreç oluşması) | ~60 ms |
+| Pencere açıkken çalışan küme | ~36 MB |
+| Pencere açık, Pano önde (canlı veri) | ~20 ms/sn CPU (%0,25) |
+| Pencere kapandıktan 10 sn sonra çalışan küme | ~2 MB (sonra ~10 MB'ta sabitlenir) |
+| İkinci kez başlatınca pencerenin görünmesi | 100 ms altında |
+| `gearhub.exe` boyutu | 6,9 MB |
+
+### Ölçüm yöntemi
+
+- **CPU:** `QueryProcessCycleTime` ile süreç başına CPU döngüsü sayıldı ve nominal saat hızıyla süreye çevrildi. `TotalProcessorTime` kullanılmadı, çünkü 15,6 ms'lik saat tıkıyla örnekleme yapar ve çok kısa işleri hiç saymayabilir.
+- **Bellek:** çalışan küme 1 saniyede bir örneklendi. Özel bellek `PrivateMemorySize64` değeridir.
+- **Armoury Crate grubu:** `ArmouryCrate*`, `asus_framework`, `ROGLiveService`, `LightingService`, `AsusCertService`, `AsusFanControlService`, `AcPowerNotification`, `ArmourySocketServer`, `ArmourySwAgent`, `ArmouryAudioAgent`, `ArmouryHtmlDebugServer`, `GameSDK`.
+
+### Neden özel bellek çalışan kümeden büyük?
+
+GearHub'ın özel belleğinin büyük kısmı kendi kodu değil, OpenGL penceresi için yüklenen NVIDIA sürücüsüdür. `nvgpucomp64.dll` 110 MB, `nvoglv64.dll` 41 MB, GPU okuması için `nvml.dll` 23 MB tutar. Pencere gizlendikten 3 saniye sonra GearHub `K32EmptyWorkingSet` ile bu sayfaları Windows'a geri verir. Bu yüzden tepsideyken fiziksel bellekte yaklaşık 10 MB kalır. Pencere tekrar açıldığında gereken sayfalar geri yüklenir.
 
 ## Bilinen sınırlamalar
 

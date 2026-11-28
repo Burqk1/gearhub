@@ -198,6 +198,62 @@ fn tray_icon_for(t: Option<f32>) -> Icon {
     Icon::from_rgba(icon_rgba(temp_color(t), 32), 32, 32).expect("icon")
 }
 
+/// eframe does not run `update()` while its window is hidden (Windows sends no
+/// paint messages to invisible windows), so a tray click or a "show" request
+/// would sit in the channel forever. Make our own top-level window visible
+/// without activating it; the next frame then applies the requested mode.
+fn wake_window() {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible, ShowWindow, GetWindow, GW_OWNER, SW_SHOWNA};
+    unsafe extern "system" fn each(h: HWND, out: LPARAM) -> i32 {
+        let mut pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(h, &mut pid);
+            if pid == std::process::id() && GetWindow(h, GW_OWNER).is_null() {
+                let mut title = [0u16; 16];
+                let n = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW(h, title.as_mut_ptr(), 16);
+                if String::from_utf16_lossy(&title[..n.max(0) as usize]) == "GearHub" {
+                    *(out as *mut HWND) = h;
+                    return 0;
+                }
+            }
+        }
+        1
+    }
+    let mut hwnd: HWND = std::ptr::null_mut();
+    unsafe {
+        EnumWindows(Some(each), &mut hwnd as *mut HWND as LPARAM);
+        if !hwnd.is_null() && IsWindowVisible(hwnd) == 0 {
+            ShowWindow(hwnd, SW_SHOWNA);
+        }
+    }
+}
+
+/// Named event a second instance sets to bring this one's window up.
+pub const SHOW_EVENT: &str = r"Local\GearHubShow";
+
+static HIDDEN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// While only the tray icon is showing, most of the working set is idle
+/// OpenGL/NVIDIA driver pages (~100 MB). A few seconds after the window hides
+/// (and it is still hidden) hand them back to Windows; the tray itself then
+/// runs in about 12 MB. They page back in when the window opens again.
+fn trim_when_hidden(hidden: bool) {
+    use std::sync::atomic::Ordering;
+    let gen = HIDDEN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    if !hidden {
+        return;
+    }
+    thread::spawn(move || {
+        thread::sleep(std::time::Duration::from_secs(3));
+        if HIDDEN_GEN.load(Ordering::SeqCst) == gen {
+            unsafe {
+                windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet(windows_sys::Win32::System::Threading::GetCurrentProcess());
+            }
+        }
+    });
+}
+
 fn autostart_enabled() -> bool {
     worker::hidden("reg", &["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "GearHub"])
         .map_or(false, |s| s.contains("GearHub"))
@@ -505,8 +561,33 @@ impl GearHubApp {
             let c = ctx.clone();
             MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
                 let _ = tx.lock().unwrap().send(TrayMsg::Menu(e.id));
+                wake_window();
                 c.request_repaint();
             })));
+        }
+        {
+            // a second `gearhub.exe` (Start menu, shortcut) signals this event instead
+            // of starting another copy; open the window like a tray double-click
+            let tx = tray_tx.clone();
+            let c = ctx.clone();
+            thread::spawn(move || {
+                use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
+                let name: Vec<u16> = SHOW_EVENT.encode_utf16().chain(std::iter::once(0)).collect();
+                let ev = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
+                if ev.is_null() {
+                    return;
+                }
+                loop {
+                    if unsafe { WaitForSingleObject(ev, INFINITE) } != 0 {
+                        return;
+                    }
+                    if tx.send(TrayMsg::DoubleClick).is_err() {
+                        return;
+                    }
+                    wake_window();
+                    c.request_repaint();
+                }
+            });
         }
         {
             let tx = Mutex::new(tray_tx);
@@ -519,11 +600,15 @@ impl GearHubApp {
                 };
                 if let Some(m) = msg {
                     let _ = tx.lock().unwrap().send(m);
+                    wake_window();
                     c.request_repaint();
                 }
             }));
         }
 
+        if !start_visible {
+            trim_when_hidden(true);
+        }
         GearHubApp {
             shared,
             cmd: cmd_tx,
@@ -560,7 +645,9 @@ impl GearHubApp {
     }
 
     fn set_mode(&mut self, ctx: &egui::Context, m: Mode) {
-        if m == self.mode && m != Mode::Flyout {
+        // Hidden is always re-applied: the window can be shown from outside
+        // (ShowWindow by another tool) while we still think it is hidden.
+        if m == self.mode && m != Mode::Flyout && m != Mode::Hidden {
             if m == Mode::Full {
                 ctx.send_viewport_cmd(ViewportCommand::Focus);
             }
@@ -599,6 +686,7 @@ impl GearHubApp {
             let _ = self.cmd.send(Cmd::Fast(fast));
         }
         self.mode = m;
+        trim_when_hidden(m == Mode::Hidden);
     }
 
     fn apply(&mut self) {
