@@ -159,6 +159,13 @@ impl Headset {
 
     /// Set the sleep timer (minutes, 0 = never), preserving the low-battery
     /// threshold and voice-prompt flag. Returns the power state read back.
+    /// Low-battery lighting warning % (sleep timer and voice prompt kept).
+    pub fn set_low_battery(&self, pct: u8) -> Result<HeadsetPower> {
+        let cur = self.read_power()?;
+        self.send(&energy_packet(cur.sleep, pct, cur.prompt)?)?;
+        self.read_power()
+    }
+
     pub fn set_sleep(&self, minutes: u8) -> Result<HeadsetPower> {
         let cur = self.read_power()?;
         self.send(&energy_packet(minutes, cur.low_battery, cur.prompt)?)?;

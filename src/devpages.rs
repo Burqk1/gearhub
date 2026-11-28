@@ -627,14 +627,19 @@ impl GearHubApp {
         p.text(Pos2::new(rx, area.top() + 112.0), Align2::LEFT_CENTER, "Kaldırma Yüksekliği", f_semi(15.0), acui::TEXT);
         let base_y = area.top() + 222.0;
         p.line_segment([Pos2::new(rx + 76.0, base_y), Pos2::new(rx + 276.0, base_y)], Stroke::new(3.0, Color32::from_rgb(0x88, 0x88, 0x88)));
-        let lod = self.dsel(d, "lod", 0);
+        let live_lod = self.shared.snap.lock().unwrap().mouse_cfg.as_ref().map(|m| m.lift_off.min(1) as usize);
+        let lod = live_lod.unwrap_or_else(|| self.dsel(d, "lod", 0));
         let lift = if lod == 0 { 4.0 } else { 14.0 };
         let mouse = Rect::from_min_size(Pos2::new(rx + 108.0, base_y - 52.0 - lift), Vec2::new(170.0, 48.0));
         p.rect_filled(mouse, egui::CornerRadius { nw: 30, ne: 22, sw: 4, se: 8 }, Color32::from_rgb(0x5A, 0x5A, 0x5A));
         p.line_segment([Pos2::new(mouse.left() + 8.0, mouse.bottom()), Pos2::new(mouse.right() - 8.0, mouse.bottom())], Stroke::new(3.0, Color32::from_rgb(0xA0, 0x10, 0x30)));
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rx, area.top() + 250.0), Vec2::new(340.0, 70.0))));
         if let Some(i) = dot_slider(&mut c, "lod", &["Düşük", "Yüksek"], lod, 340.0, None, true) {
-            self.dset(d, "lod", i);
+            if live_lod.is_some() {
+                let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::LiftOff(i as u8)));
+            } else {
+                self.dset(d, "lod", i);
+            }
         }
         // manual calibration
         let my = area.top() + 400.0;
@@ -674,18 +679,26 @@ impl GearHubApp {
         let g = p.layout("Düşük pil bildirim başlıklarını etkinleştirmek ve görev çubuğu bildirim alanında pil bilgilerini göstermek için soldaki simgeye tıklayın.".into(), f_reg(14.0), acui::TEXT2, 300.0);
         p.galley(Pos2::new(lx + 70.0, area.top() + 186.0), g, acui::TEXT2);
         p.text(Pos2::new(lx, area.top() + 296.0), Align2::LEFT_CENTER, "Pil Yüzdesine Ulaşıldığında Aydınlatma Uyarısı:", f_semi(14.0), acui::TEXT);
+        let live_energy = self.shared.snap.lock().unwrap().mouse_cfg.as_ref().and_then(|m| m.energy);
+        const LOWBAT: [u8; 6] = [0, 10, 20, 30, 40, 50];
+        const OFF: [u8; 6] = [0, 1, 2, 3, 4, 0xFF];
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(lx, area.top() + 316.0), Vec2::new(370.0, 70.0))));
-        let wv = self.dsel(d, "warn", 2);
+        let wv = live_energy.and_then(|e| LOWBAT.iter().position(|x| *x == e.1)).unwrap_or(2);
         if let Some(i) = dot_slider(&mut c, "warn", &["Asla", "10%", "20%", "30%", "40%", "50%"], wv, 370.0, None, true) {
-            self.dset(d, "warn", i);
+            if let Some((off, _)) = live_energy {
+                let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::Energy(off, LOWBAT[i])));
+            }
         }
         p.text(Pos2::new(lx, area.top() + 446.0), Align2::LEFT_CENTER, "Uyku Modundan Önce Boşta Kalma Süresi:", f_semi(14.0), acui::TEXT);
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(lx, area.top() + 466.0), Vec2::new(370.0, 90.0))));
-        let sv = self.dsel(d, "sleep", 2);
+        let sv = live_energy.and_then(|e| OFF.iter().position(|x| *x == e.0)).unwrap_or(2);
         if let Some(i) = dot_slider(&mut c, "sleep", &["1", "2", "3", "5", "10", "Asla"], sv, 370.0, Some("Dakika"), true) {
-            self.dset(d, "sleep", i);
+            if let Some((_, low)) = live_energy {
+                let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::Energy(OFF[i], low)));
+            }
         }
-        self.preview_note(ui);
+        let _ = d;
+        ui.label(RichText::new(if live_energy.is_some() { "Uyku süresi ve pil uyarısı fareye anında uygulanır." } else { "Fare ayarları okunuyor..." }).font(f_reg(12.0)).color(acui::DESC));
     }
 
     // ---------------------------------------------------------------- keyboard / headset power (red AC style)
@@ -750,7 +763,7 @@ impl GearHubApp {
         }
         match d {
             Dev::Headset => {
-                ui.label(RichText::new("Uyku süresi kulaklığa anında uygulanır.").font(f_reg(12.0)).color(acui::DESC));
+                ui.label(RichText::new("Uyku süresi ve pil uyarısı kulaklığa anında uygulanır.").font(f_reg(12.0)).color(acui::DESC));
             }
             Dev::Keyboard => {
                 ui.label(RichText::new("Uyku süresi klavyeye anında uygulanır. Aydınlatma uyarısı ve güç tasarrufu modu henüz önizleme.").font(f_reg(12.0)).color(acui::DESC));
@@ -1075,16 +1088,25 @@ impl GearHubApp {
         if !s.hs_err.is_empty() {
             ui.label(RichText::new(&s.hs_err).font(f_semi(13.0)).color(Color32::from_rgb(0xFF, 0x1F, 0x5A)));
         }
+        const WARN: [u8; 5] = [10, 20, 30, 40, 50];
         if let Some(c) = &s.hs_cfg {
             if let Some(i) = MIN.iter().position(|m| *m == c.power.sleep) {
                 self.dset(d, "sleep", i);
             }
+            if let Some(i) = WARN.iter().position(|m| *m == c.power.low_battery) {
+                self.dset(d, "warn", i);
+            }
         }
+        let warn_before = self.dsel(d, "warn", 1);
         let before = self.dsel(d, "sleep", 2);
         self.power(ui, d, s.headset.as_ref(), &["2 Dakika", "3 Dakika", "5 Dakika", "10 Dakika", "15 Dakika", "Asla"], 2);
         let after = self.dsel(d, "sleep", 2);
         if before != after && s.hs_cfg.is_some() {
             let _ = self.cmd.send(Cmd::Headset(crate::worker::HeadsetOp::Sleep(MIN[after.min(5)])));
+        }
+        let warn_after = self.dsel(d, "warn", 1);
+        if warn_before != warn_after && s.hs_cfg.is_some() {
+            let _ = self.cmd.send(Cmd::Headset(crate::worker::HeadsetOp::LowBattery(WARN[warn_after.min(4)])));
         }
     }
 

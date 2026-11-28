@@ -62,6 +62,7 @@ pub enum HeadsetOp {
     LightOn(bool),
     Lighting(u8, u8, crate::control::Rgb),
     Sleep(u8),
+    LowBattery(u8),
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +84,9 @@ fn headset_op(api: &hidapi::HidApi, op: &HeadsetOp) -> anyhow::Result<HeadsetCfg
         HeadsetOp::Sleep(m) => {
             h.set_sleep(*m)?;
         }
+        HeadsetOp::LowBattery(p) => {
+            h.set_low_battery(*p)?;
+        }
     }
     Ok(HeadsetCfg { lighting: h.read_lighting()?, power: h.read_power()? })
 }
@@ -98,6 +102,8 @@ pub enum MouseOp {
     Dpi(u8, u32),
     Lighting(u8, crate::control::mouse::Lighting),
     Profile(u8),
+    Energy(u8, u8),
+    LiftOff(u8),
 }
 
 fn mouse_op(api: &hidapi::HidApi, op: &MouseOp) -> anyhow::Result<crate::control::mouse::MouseSettings> {
@@ -121,6 +127,12 @@ fn mouse_op(api: &hidapi::HidApi, op: &MouseOp) -> anyhow::Result<crate::control
         }
         MouseOp::Profile(p) => {
             m.set_profile(*p)?;
+        }
+        MouseOp::Energy(off, low) => {
+            m.set_energy(*off, *low)?;
+        }
+        MouseOp::LiftOff(v) => {
+            m.set_lift_off(*v)?;
         }
     }
     // Persist like Armoury Crate / G-Helper do after every change (`50 03`, verified).

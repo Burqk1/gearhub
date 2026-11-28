@@ -66,6 +66,11 @@ fn main() {
                         println!("once: {:?}", h.read_power()?);
                         println!("geri okunan: {:?}", h.set_sleep(m)?);
                     }
+                    Some("lowbat") => {
+                        let v: u8 = a.get(3).ok_or_else(|| anyhow::anyhow!("yuzde gerekli"))?.parse()?;
+                        println!("once: {:?}", h.read_power()?);
+                        println!("geri okunan: {:?}", h.set_low_battery(v)?);
+                    }
                     Some("lighton") => {
                         let on = a.get(3).map(String::as_str) == Some("on");
                         println!("once: {:?}", h.read_lighting()?);
@@ -99,6 +104,11 @@ fn main() {
                         let id: u8 = a.get(3).ok_or_else(|| anyhow::anyhow!("id gerekli (0-4, 255)"))?.parse()?;
                         println!("once: {:?}", k.read_power()?);
                         println!("geri okunan uyku id: {}", k.set_sleep(id)?);
+                    }
+                    Some("lowbat") => {
+                        let v: u8 = a.get(3).ok_or_else(|| anyhow::anyhow!("yuzde gerekli"))?.parse()?;
+                        println!("once P9: {}", k.read_low_battery()?);
+                        println!("geri okunan P9: {}", k.set_low_battery(v)?);
                     }
                     Some("save") => {
                         k.save_lighting()?;
@@ -136,6 +146,18 @@ fn main() {
                         println!("once: {:?} dpi {:?}", m.read_profile()?, m.read_dpis()?);
                         println!("geri okunan profil: {}", m.set_profile(pf)?);
                         println!("yeni profil dpi: {:?}", m.read_dpis()?);
+                    }
+                    Some("energy") => {
+                        println!("enerji (kapanma kodu, dusuk pil %): {:?}", m.read_energy()?);
+                        println!("kaldirma yuksekligi: {}", m.read_lift_off()?);
+                        if let (Some(o), Some(l)) = (a.get(3), a.get(4)) {
+                            println!("geri okunan: {:?}", m.set_energy(o.parse()?, l.parse()?)?);
+                        }
+                    }
+                    Some("lod") => {
+                        let v: u8 = a.get(3).ok_or_else(|| anyhow::anyhow!("0/1 gerekli"))?.parse()?;
+                        println!("once: {}", m.read_lift_off()?);
+                        println!("geri okunan: {}", m.set_lift_off(v)?);
                     }
                     Some("save") => {
                         m.save()?;

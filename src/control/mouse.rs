@@ -78,6 +78,8 @@ pub struct MouseSettings {
     pub angle_snap: bool,
     /// 0 low, 1 high
     pub lift_off: u8,
+    /// power-off code (see POWER_OFF_CODES), low-battery warning %
+    pub energy: Option<(u8, u8)>,
     /// logo, scroll wheel, underglow. `None` if that zone's read failed.
     pub lighting: [Option<Lighting>; 3],
 }
@@ -145,6 +147,28 @@ pub fn profile_packet(profile: u8) -> Result<Vec<u8>> {
         bail!("profil {profile} gecersiz (0..4)");
     }
     Ok(vec![0x50, 0x02, profile])
+}
+
+/// `51 35 FF 00 FF <0/1>` lift-off distance (0 low, 1 high).
+pub fn lift_off_packet(v: u8) -> Result<Vec<u8>> {
+    if v > 1 {
+        bail!("kaldirma yuksekligi {v} gecersiz (0 dusuk, 1 yuksek)");
+    }
+    Ok(vec![0x51, 0x35, 0xFF, 0x00, 0xFF, v])
+}
+
+/// Power-off codes for `51 37` / `12 07` P5: 0..4 = 1/2/3/5/10 min, 0xFF = never.
+pub const POWER_OFF_CODES: [u8; 6] = [0, 1, 2, 3, 4, 0xFF];
+
+/// `51 37 00 00 <off> 00 <lowbat %>`; lowbat is 0 (off) or 10..50 in steps of 10.
+pub fn energy_packet(off: u8, lowbat: u8) -> Result<Vec<u8>> {
+    if !POWER_OFF_CODES.contains(&off) {
+        bail!("kapanma kodu {off} gecersiz");
+    }
+    if lowbat > 50 || lowbat % 10 != 0 {
+        bail!("dusuk pil esigi {lowbat} gecersiz (0,10..50)");
+    }
+    Ok(vec![0x51, 0x37, 0x00, 0x00, off, 0x00, lowbat])
 }
 
 /// `50 03` - persist current settings.
@@ -232,6 +256,11 @@ pub fn parse_general(r: &[u8]) -> Result<(u16, u8, bool)> {
 }
 
 /// `12 06`: lift-off P7
+/// `12 07`: (power-off code P5, low-battery % P6).
+pub fn parse_energy(r: &[u8]) -> Result<(u8, u8)> {
+    Ok((at(r, 5)?, at(r, 6)?))
+}
+
 pub fn parse_lift_off(r: &[u8]) -> Result<u8> {
     at(r, 7)
 }
@@ -286,6 +315,21 @@ impl Mouse {
     pub fn read_general(&self) -> Result<(u16, u8, bool)> {
         parse_general(&self.query(&[0x12, 0x04, 0x00])?)
     }
+    /// (power-off code, low-battery %)
+    pub fn read_energy(&self) -> Result<(u8, u8)> {
+        parse_energy(&self.query(&[0x12, 0x07])?)
+    }
+
+    pub fn set_energy(&self, off: u8, lowbat: u8) -> Result<(u8, u8)> {
+        self.write(&energy_packet(off, lowbat)?)?;
+        self.read_energy()
+    }
+
+    pub fn set_lift_off(&self, v: u8) -> Result<u8> {
+        self.write(&lift_off_packet(v)?)?;
+        self.read_lift_off()
+    }
+
     pub fn read_lift_off(&self) -> Result<u8> {
         parse_lift_off(&self.query(&[0x12, 0x06])?)
     }
@@ -309,7 +353,8 @@ impl Mouse {
         for (z, slot) in lighting.iter_mut().enumerate() {
             *slot = self.read_lighting(z as u8).ok();
         }
-        Ok(MouseSettings { profile, dpi_stage, dpi, dpi_colors, polling_hz, debounce, angle_snap, lift_off, lighting })
+        let energy = self.read_energy().ok();
+        Ok(MouseSettings { profile, dpi_stage, dpi, dpi_colors, polling_hz, debounce, angle_snap, lift_off, energy, lighting })
     }
 
     /// Set the DPI of `stage` (1..=4), keeping its colour. Returns the DPI read back.

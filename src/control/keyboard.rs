@@ -245,6 +245,20 @@ impl Keyboard {
         self.send(&save_lighting_packet()).map(|_| ())
     }
 
+    /// Low-battery lighting warning % from `12 01` P9 (20 matched AC; verify by write test).
+    pub fn read_low_battery(&self) -> Result<u8> {
+        super::at(&self.send(&[0x12, 0x01])?, 9)
+    }
+
+    /// `51 37 00 00 <pct>`; returns P9 read back.
+    pub fn set_low_battery(&self, pct: u8) -> Result<u8> {
+        if pct > 50 || pct % 10 != 0 {
+            anyhow::bail!("dusuk pil esigi {pct} gecersiz (0,10..50)");
+        }
+        self.send(&[0x51, 0x37, 0x00, 0x00, pct])?;
+        self.read_low_battery()
+    }
+
     /// Returns the sleep id read back from `12 01` P6.
     pub fn set_sleep(&self, id: u8) -> Result<u8> {
         self.send(&sleep_packet(id)?)?;

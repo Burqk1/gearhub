@@ -98,3 +98,10 @@ AZOTH (via OMNI): not tested yet, because the keyboard was asleep and every `12 
 - `50 55` (save lighting): OK.
 
 GearHub v0.8.0 uses these setters in the keyboard Aydınlatma (10 effects → ids 0..9) and Güç (sleep) tabs.
+
+## Hardware verification log: round 2 (2026-11-28)
+
+- Mouse energy `51 37 00 00 <off> 00 <lowbat>` and read `12 07` (P5 off code, P6 low-bat %): off 2→3→2 (3→5→3 min) and low-bat 20→30→20 both read back correctly. The current values (2, 20) matched AC.
+- Mouse lift-off `51 35 FF 00 FF <0/1>` and read `12 06` P7: 0→1→0 OK.
+- Headset low-battery warning through the energy packet (sleep and prompt kept): 20→30→20 OK.
+- Keyboard low-battery warning: the write is `51 37 00 00 <pct>`. The readback is assumed to be `12 01` P9, which reads 0x14 = 20 and matches AC. The write test is pending until the keyboard is awake.
