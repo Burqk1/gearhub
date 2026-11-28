@@ -574,7 +574,7 @@ impl GearHubApp {
                 self.flyout_focused_once = false;
             }
             Mode::Full => {
-                let size = Vec2::new(1552.0, 866.0);
+                let size = Vec2::new(1552.0, 866.0).min(Vec2::new(wa.width() / ppp - 16.0, wa.height() / ppp - 48.0));
                 let pos = Pos2::new((wa.center().x / ppp - size.x / 2.0).max(0.0), (wa.center().y / ppp - size.y / 2.0).max(0.0));
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
                 ctx.send_viewport_cmd(ViewportCommand::Decorations(true));

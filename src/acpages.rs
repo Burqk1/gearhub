@@ -62,7 +62,7 @@ impl GearHubApp {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(acui::CONTENT_BG)).show(ui, |ui| {
             self.paint_background(ui);
             egui::Frame::new().inner_margin(Margin { left: 36, right: 40, top: 22, bottom: 16 }).show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.page {
+                egui::ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| match self.page {
                     Page::Dashboard => self.ac_pano(ui, s),
                     Page::Devices => self.ac_devices(ui, s),
                     Page::Device(d) => self.ac_device(ui, s, d),

@@ -721,3 +721,188 @@ pub fn hatched_panel(p: &egui::Painter, r: Rect) {
 }
 
 pub const DEVICE_TEAL: Color32 = Color32::from_rgb(0x1E, 0xB4, 0xD2);
+
+// ------------------------------------------------------------ AC device-page controls (round 2)
+
+impl Assets {
+    /// PNG/JPG (or the middle frame of a GIF) from disk, scaled to `max_w` px wide.
+    pub fn bitmap_file(&mut self, ctx: &egui::Context, path: &std::path::Path, max_w: u32, gray: bool) -> Option<(egui::TextureId, Vec2)> {
+        let key = format!("bmp:{}:{max_w}:{gray}", path.display());
+        let p = path.to_path_buf();
+        self.cached(ctx, key, move || {
+            let img: image::DynamicImage = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif")) {
+                use image::AnimationDecoder;
+                let f = std::io::BufReader::new(std::fs::File::open(&p).ok()?);
+                let dec = image::codecs::gif::GifDecoder::new(f).ok()?;
+                let frames: Vec<image::Frame> = dec.into_frames().take(120).filter_map(Result::ok).collect();
+                let fr = frames.get(frames.len() * 2 / 3).or(frames.first())?;
+                image::DynamicImage::ImageRgba8(fr.buffer().clone())
+            } else {
+                image::open(&p).ok()?
+            };
+            let img = if img.width() > max_w { img.resize(max_w, u32::MAX, image::imageops::FilterType::Triangle) } else { img };
+            let img = if gray { image::DynamicImage::ImageLumaA8(img.to_luma_alpha8()).to_rgba8() } else { img.to_rgba8() };
+            Some(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()))
+        })
+        .map(|t| (t.id(), t.size_vec2()))
+    }
+}
+
+/// Paint a texture fitted (contain) into `r`.
+pub fn paint_fit(p: &egui::Painter, id: egui::TextureId, size: Vec2, r: Rect, tint: Color32) {
+    let k = (r.width() / size.x).min(r.height() / size.y);
+    paint_tex(p, id, Rect::from_center_size(r.center(), size * k), tint);
+}
+
+/// AC device-page stepped slider: hollow circles on a line, selected = ring + white dot.
+/// `unit` is drawn above the right end ("Hz", "Dakika").
+pub fn dot_slider(ui: &mut egui::Ui, id: &str, labels: &[&str], sel: usize, width: f32, unit: Option<&str>, ticks: bool) -> Option<usize> {
+    let h = if unit.is_some() { 82.0 } else { 56.0 };
+    let (r, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+    let p = ui.painter().clone();
+    let y = r.top() + if unit.is_some() { 40.0 } else { 14.0 };
+    let n = labels.len().max(2);
+    let (x0, x1) = (r.left() + 12.0, r.right() - 12.0);
+    let xs = |i: usize| x0 + (x1 - x0) * i as f32 / (n - 1) as f32;
+    if let Some(u) = unit {
+        p.text(Pos2::new(x1, r.top() + 6.0), Align2::CENTER_TOP, u, f_reg(14.0), TEXT2);
+    }
+    p.line_segment([Pos2::new(x0, y), Pos2::new(x1, y)], Stroke::new(2.0, Color32::from_rgb(0xBF, 0xBF, 0xBF)));
+    let mut out = None;
+    for (i, l) in labels.iter().enumerate() {
+        let c = Pos2::new(xs(i), y);
+        let resp = ui.interact(Rect::from_center_size(c, Vec2::splat(24.0)), ui.scope_id().with((id, i)), Sense::click());
+        p.circle_filled(c, 9.0, CONTENT_BG);
+        p.circle_stroke(c, 9.0, Stroke::new(1.5, if resp.hovered() { Color32::WHITE } else { Color32::from_rgb(0xBF, 0xBF, 0xBF) }));
+        if i == sel {
+            p.circle_stroke(c, 9.0, Stroke::new(2.0, Color32::WHITE));
+            p.circle_filled(c, 6.0, Color32::WHITE);
+        }
+        if ticks {
+            p.line_segment([c + Vec2::new(0.0, 14.0), c + Vec2::new(0.0, 19.0)], Stroke::new(1.0, TEXT2));
+        }
+        let ly = c.y + if ticks { 30.0 } else { 23.0 };
+        p.text(Pos2::new(c.x, ly), Align2::CENTER_CENTER, *l, if ticks { f_semi(12.5) } else { f_reg(12.5) }, TEXT2);
+        if resp.clicked() && i != sel {
+            out = Some(i);
+        }
+    }
+    out
+}
+
+/// AC battery glyph (outlined cell with bars) followed by a bold percentage.
+pub fn ac_battery(ui: &mut egui::Ui, pct: Option<u8>, charging: bool, bars: usize) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::new(78.0, 38.0), Sense::hover());
+        let body = Rect::from_min_size(r.min + Vec2::new(0.0, 3.0), Vec2::new(70.0, 32.0));
+        let p = ui.painter();
+        p.rect_stroke(body, 2.0, Stroke::new(2.0, TEXT), egui::StrokeKind::Inside);
+        p.rect_filled(Rect::from_min_size(Pos2::new(body.right() + 1.0, body.center().y - 6.0), Vec2::new(5.0, 12.0)), 1.0, TEXT);
+        let lit = pct.map_or(0, |v| ((v as f32 / 100.0) * bars as f32).ceil() as usize).min(bars);
+        let inner = body.shrink(5.0);
+        let bw = inner.width() / bars as f32;
+        for i in 0..lit {
+            p.rect_filled(Rect::from_min_size(Pos2::new(inner.left() + i as f32 * bw + 1.0, inner.top()), Vec2::new(bw - 3.0, inner.height())), 0.0, TEXT);
+        }
+        ui.add_space(10.0);
+        let t = pct.map_or("—".to_string(), |v| format!("{v}%"));
+        ui.label(egui::RichText::new(t).font(f_bold(20.0)).color(TEXT));
+        if charging {
+            ui.label(egui::RichText::new("şarj oluyor").font(f_reg(12.0)).color(TEXT2));
+        }
+    });
+}
+
+/// Continuous AC slider with a red→pink fill and the flat pointed thumb.
+pub fn red_slider(ui: &mut egui::Ui, id: &str, value: &mut f32, width: f32, enabled: bool) -> bool {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 24.0), if enabled { Sense::click_and_drag() } else { Sense::hover() });
+    let _ = id;
+    let p = ui.painter();
+    let y = r.center().y;
+    p.line_segment([Pos2::new(r.left(), y), Pos2::new(r.right(), y)], Stroke::new(3.0, Color32::from_rgb(0x55, 0x55, 0x55)));
+    let x = r.left() + r.width() * value.clamp(0.0, 1.0);
+    if enabled && *value > 0.0 {
+        gradient_line(p, Pos2::new(r.left(), y), Pos2::new(x, y), 3.0, Color32::from_rgb(0xD0, 0x10, 0x20), Color32::from_rgb(0xF0, 0xC8, 0xC8));
+    }
+    let c = if enabled { Color32::WHITE } else { Color32::from_rgb(0x70, 0x70, 0x70) };
+    p.add(Shape::convex_polygon(
+        vec![Pos2::new(x - 5.0, y - 3.0), Pos2::new(x, y - 8.0), Pos2::new(x + 5.0, y - 3.0), Pos2::new(x + 5.0, y + 7.0), Pos2::new(x - 5.0, y + 7.0)],
+        c,
+        Stroke::NONE,
+    ));
+    if enabled && (resp.dragged() || resp.clicked()) {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            *value = ((pos.x - r.left()) / r.width()).clamp(0.0, 1.0);
+            return true;
+        }
+    }
+    false
+}
+
+/// AC square checkbox (white border; checked = white fill + dark tick).
+pub fn ac_check(ui: &mut egui::Ui, text: &str, on: &mut bool, bold: bool) -> bool {
+    let g = ui.painter().layout_no_wrap(text.to_owned(), if bold { f_semi(14.0) } else { f_reg(15.0) }, TEXT);
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(30.0 + g.size().x, 26.0), Sense::click());
+    let b = Rect::from_min_size(Pos2::new(r.left(), r.center().y - 10.0), Vec2::splat(20.0));
+    let p = ui.painter();
+    if *on {
+        p.rect_filled(b, 3.0, TEXT);
+        p.add(Shape::line(vec![b.left_center() + Vec2::new(4.5, 0.5), b.center_bottom() + Vec2::new(-1.5, -5.0), b.right_top() + Vec2::new(-4.0, 5.0)], Stroke::new(1.8, Color32::BLACK)));
+    } else {
+        p.rect_stroke(b, 3.0, Stroke::new(1.5, TEXT), egui::StrokeKind::Inside);
+    }
+    p.galley(Pos2::new(r.left() + 30.0, r.center().y - g.size().y / 2.0), g, TEXT);
+    if resp.clicked() {
+        *on = !*on;
+        return true;
+    }
+    false
+}
+
+/// AC radio button with label.
+pub fn ac_radio(ui: &mut egui::Ui, text: &str, on: bool, bold: bool, enabled: bool) -> bool {
+    let col = if enabled { TEXT } else { DISABLED };
+    let g = ui.painter().layout_no_wrap(text.to_owned(), if bold { f_semi(15.0) } else { f_reg(15.0) }, col);
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(34.0 + g.size().x, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    let c = Pos2::new(r.left() + 11.0, r.center().y);
+    let p = ui.painter();
+    p.circle_stroke(c, 10.0, Stroke::new(1.5, col));
+    if on {
+        p.circle_filled(c, 6.0, col);
+    }
+    p.galley(Pos2::new(r.left() + 34.0, r.center().y - g.size().y / 2.0), g, col);
+    enabled && resp.clicked()
+}
+
+/// Small red circled glyph ("?" or "i") used next to AC section titles.
+pub fn red_badge(p: &egui::Painter, c: Pos2, glyph: &str) {
+    p.circle_stroke(c, 8.5, Stroke::new(1.4, Color32::from_rgb(0xE0, 0x1E, 0x4A)));
+    p.text(c, Align2::CENTER_CENTER, glyph, f_bold(11.0), Color32::from_rgb(0xE0, 0x1E, 0x4A));
+}
+
+/// AC list card (dark, cut corner, light bottom edge).
+pub fn list_card(ui: &mut egui::Ui, r: Rect, text: &str, selected: bool, current: bool) -> egui::Response {
+    let resp = ui.interact(r, ui.scope_id().with(("lcard", text)), Sense::click());
+    let p = ui.painter();
+    let fill = if selected { Color32::from_rgb(0x3A, 0x14, 0x18) } else if resp.hovered() { Color32::from_rgb(0x2E, 0x2E, 0x2E) } else { Color32::from_rgb(0x26, 0x26, 0x26) };
+    cut_rect(p, r, 10.0, fill, Stroke::NONE);
+    p.line_segment([r.left_bottom(), r.right_bottom() - Vec2::new(0.0, 0.0)], Stroke::new(1.0, Color32::from_rgb(0x70, 0x70, 0x70)));
+    let tx = if current {
+        let c = Pos2::new(r.left() + 16.0, r.center().y);
+        for dx in [0.0, 5.0] {
+            p.add(Shape::line(vec![c + Vec2::new(dx - 2.0, -4.0), c + Vec2::new(dx + 2.0, 0.0), c + Vec2::new(dx - 2.0, 4.0)], Stroke::new(1.5, ROG_RED)));
+        }
+        r.left() + 58.0
+    } else {
+        r.left() + 34.0
+    };
+    p.text(Pos2::new(tx, r.center().y), Align2::LEFT_CENTER, text, f_reg(15.0), TEXT);
+    resp
+}
+
+/// Bordered empty-state panel with centred text.
+pub fn message_panel(p: &egui::Painter, r: Rect, text: &str) {
+    p.rect_stroke(r, 4.0, Stroke::new(1.0, Color32::from_rgb(0xE0, 0xE0, 0xE0)), egui::StrokeKind::Inside);
+    let g = p.layout(text.to_owned(), f_reg(15.0), TEXT, r.width() - 80.0);
+    p.galley(r.center() - g.size() / 2.0, g, TEXT);
+}

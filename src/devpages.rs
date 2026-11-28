@@ -95,8 +95,8 @@ impl GearHubApp {
                 match tab {
                     0 => self.kb_keys(ui),
                     1 => self.lighting(ui, d, KB_FX, true),
-                    2 => self.needs_capture(ui, "Kontrol Düğmesi"),
-                    3 => self.needs_capture(ui, "OLED"),
+                    2 => self.kb_knob(ui),
+                    3 => self.kb_oled(ui),
                     4 => self.power(ui, d, s.keyboard.as_ref(), &["1 Dakika", "2 Dakika", "3 Dakika", "5 Dakika", "10 Dakika", "Asla"], 2),
                     5 => gear_link(ui),
                     6 => {
@@ -122,16 +122,8 @@ impl GearHubApp {
                     0 => self.mouse_buttons(ui),
                     1 => self.mouse_perf(ui, d),
                     2 => self.lighting(ui, d, MOUSE_FX, true),
-                    3 => {
-                        card_row(ui, "Yüzey Ölçümleme", Some("Farenin kullandığınız yüzeye göre algılayıcı ayarını yapın."), |ui| {
-                            ac_button(ui, "Ölçümle", false);
-                        });
-                        card_row(ui, "Kaldırma Mesafesi (LOD)", Some("Fare kaldırıldığında algılamanın duracağı yükseklik."), |ui| {
-                            ac_combo(ui, "lod", 200.0, &["Düşük", "Yüksek"], 0, false);
-                        });
-                        self.preview_note(ui);
-                    }
-                    4 => self.power(ui, d, s.mouse.as_ref(), &["1 Dakika", "2 Dakika", "3 Dakika", "5 Dakika", "10 Dakika", "Asla"], 3),
+                    3 => self.mouse_calib(ui, d),
+                    4 => self.mouse_power(ui, d, s.mouse.as_ref()),
                     _ => firmware_tab(ui),
                 }
                 if !s.mouse.map_or(false, |b| b.live) && tab != 5 {
@@ -212,10 +204,16 @@ impl GearHubApp {
             }
             Dev::Omni => {
                 ui.horizontal(|ui| {
+                    if let Some((t, size)) = self.view_svg(ui, "6770", "aclogo_w", 40.0) {
+                        let k = 40.0 / size.x.max(size.y);
+                        let (r, _) = ui.allocate_exact_size(size * k, Sense::hover());
+                        paint_tex(ui.painter(), t, r, Color32::WHITE);
+                        ui.add_space(14.0);
+                    }
                     ui.label(RichText::new("ROG OMNI RECEIVER").font(f_rog(24.0)).color(acui::TEXT));
                 });
                 ui.add_space(10.0);
-                tab_strip(ui, &["Alıcı", "Aygıt Yazılımı Güncellemesi"], &mut tab, false);
+                tab_strip_accent(ui, &["Alıcı", "Aygıt Yazılımı Güncellemesi"], &mut tab, false, acui::DEVICE_TEAL);
                 if tab == 0 {
                     self.omni(ui, s);
                 } else {
@@ -264,9 +262,585 @@ impl GearHubApp {
         ui.add_space(10.0);
     }
 
-    fn needs_capture(&mut self, ui: &mut egui::Ui, what: &str) {
-        ui.add_space(40.0);
-        label(ui, &format!("{what} sekmesinin ayrıntıları, klavye uyanıkken Armoury Crate'ten alınıp eklenecek."), f_reg(14.0), acui::TEXT2);
+    // ================================================================ round 2: AC-exact tabs
+
+    /// Right-aligned page buttons. "Sıfırla" resets this device's page state.
+    fn top_buttons(&mut self, ui: &mut egui::Ui, d: Dev, labels: &[&str]) {
+        let w = ui.available_width();
+        let (r, _) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::hover());
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(Layout::right_to_left(Align::Center)));
+        let mut reset = false;
+        for l in labels.iter().rev() {
+            let enabled = *l == "Sıfırla";
+            if ac_button(&mut c, l, enabled) && enabled {
+                reset = true;
+            }
+            c.add_space(10.0);
+        }
+        if reset {
+            self.reset_device(d);
+        }
+        ui.add_space(14.0);
+    }
+
+    fn reset_device(&mut self, d: Dev) {
+        let prefix = format!("{d:?}:");
+        let tab = self.tabs.get(&d).copied();
+        self.sel.retain(|k, _| !k.starts_with(&prefix) || k.ends_with(":view"));
+        self.flags.retain(|k, _| !k.starts_with(&prefix));
+        if let Some(t) = tab {
+            self.tabs.insert(d, t);
+        }
+    }
+
+    fn view_svg(&mut self, ui: &egui::Ui, key: &str, prefix: &str, px: f32) -> Option<(egui::TextureId, Vec2)> {
+        let ctx = ui.ctx().clone();
+        acui::device_view_file(key, prefix).and_then(|p| self.assets.svg_file(&ctx, &p, px))
+    }
+
+    fn view_bmp(&mut self, ui: &egui::Ui, key: &str, prefix: &str, max_w: u32, gray: bool) -> Option<(egui::TextureId, Vec2)> {
+        let ctx = ui.ctx().clone();
+        acui::device_view_file(key, prefix).and_then(|p| self.assets.bitmap_file(&ctx, &p, max_w, gray))
+    }
+
+    // ---------------------------------------------------------------- keyboard
+
+    fn kb_keys(&mut self, ui: &mut egui::Ui) {
+        self.top_buttons(ui, Dev::Keyboard, &["Sıfırla"]);
+        let w = ui.available_width();
+        let (area, _) = ui.allocate_exact_size(Vec2::new(w, 450.0), Sense::hover());
+        let kb_w = (w - 470.0).clamp(420.0, 600.0);
+        red_badge(ui.painter(), area.min + Vec2::new(10.0, 10.0), "?");
+        let kb_rect = Rect::from_min_size(area.min + Vec2::new(0.0, 26.0), Vec2::new(kb_w, kb_w * 0.383));
+        match self.view_svg(ui, "6789", "layout81_oled_english_uk", kb_w) {
+            Some((t, s)) => paint_fit(ui.painter(), t, s, kb_rect, Color32::WHITE),
+            None => draw_keyboard_75(ui.painter(), kb_rect),
+        }
+        let panel = Rect::from_min_size(Pos2::new(area.right() - 422.0, area.top()), Vec2::new(422.0, 417.0));
+        message_panel(ui.painter(), panel, "Lütfen bir tekli tuş seçin ve tuşun ayarlarını düzenleyin.");
+        let y = kb_rect.bottom() + 70.0;
+        stripes_at(ui.painter(), Pos2::new(area.left(), y - 5.0), acui::ROG_RED);
+        ui.painter().text(Pos2::new(area.left() + 38.0, y + 1.0), Align2::LEFT_CENTER, "Oyun modu tercihi:", f_semi(15.0), acui::TEXT);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(area.left() + 30.0, y + 26.0), Vec2::new(400.0, 110.0))));
+        c.spacing_mut().item_spacing.y = 22.0;
+        let mut a = self.flag("kb_alttab", false);
+        ac_check(&mut c, "Alt + Tab devre dışı bırak", &mut a, false);
+        self.flags.insert("kb_alttab", a);
+        let mut f4 = self.flag("kb_altf4", false);
+        ac_check(&mut c, "Alt + F4 devre dışı bırak", &mut f4, false);
+        self.flags.insert("kb_altf4", f4);
+    }
+
+    fn kb_knob(&mut self, ui: &mut egui::Ui) {
+        let d = Dev::Keyboard;
+        self.top_buttons(ui, d, &["Sıfırla"]);
+        let w = ui.available_width();
+        let (area, _) = ui.allocate_exact_size(Vec2::new(w, 460.0), Sense::hover());
+        let x0 = area.left() + 72.0;
+        stripes_at(ui.painter(), Pos2::new(x0, area.top() + 2.0), acui::ROG_RED);
+        let t = ui.painter().text(Pos2::new(x0 + 44.0, area.top() + 8.0), Align2::LEFT_CENTER, "Kontrol Düğmesi İşlev Döner Listesi", f_semi(15.0), acui::TEXT);
+        red_badge(ui.painter(), Pos2::new(t.right() + 22.0, t.center().y), "?");
+        let items = ["Sistem Birimi", "Medya Parçası", "Klavye Parlaklık Ayarı", "OLED Parlaklık Ayarı", "Anahtar Aydınlatma Etkisi", "Özelleştir"];
+        let none = usize::MAX;
+        let sel = self.dsel(d, "knob", none);
+        for (i, it) in items.iter().enumerate() {
+            let r = Rect::from_min_size(Pos2::new(x0, area.top() + 30.0 + i as f32 * 52.0), Vec2::new(420.0, 36.0));
+            if list_card(ui, r, it, sel == i, i == 3).clicked() {
+                self.dset(d, "knob", i);
+            }
+            if i == 5 {
+                let c = Pos2::new(r.right() - 30.0, r.center().y);
+                ui.painter().circle_stroke(c, 7.0, Stroke::new(1.4, acui::TEXT));
+                ui.painter().line_segment([c + Vec2::new(-5.0, -5.0), c + Vec2::new(5.0, 5.0)], Stroke::new(1.4, acui::TEXT));
+            }
+        }
+        let panel = Rect::from_min_size(Pos2::new(x0 + 590.0, area.top() + 28.0), Vec2::new((area.right() - x0 - 590.0).min(492.0), 418.0));
+        if sel == none {
+            message_panel(ui.painter(), panel, "Ayarlamak veya ayrıntılı bilgileri görmek için bir işlev seçin.");
+        } else {
+            message_panel(ui.painter(), panel, "");
+            ui.painter().text(panel.left_top() + Vec2::new(28.0, 34.0), Align2::LEFT_CENTER, items[sel.min(5)], f_semi(17.0), acui::TEXT);
+            let g = ui.painter().layout("Bu işlev, kontrol düğmesi döner listesinde yer alır. Atama klavyeye henüz gönderilmiyor (önizleme).".into(), f_reg(13.0), acui::DESC, panel.width() - 56.0);
+            ui.painter().galley(panel.left_top() + Vec2::new(28.0, 64.0), g, acui::DESC);
+        }
+    }
+
+    fn kb_oled(&mut self, ui: &mut egui::Ui) {
+        let d = Dev::Keyboard;
+        self.top_buttons(ui, d, &["Sıfırla", "Uygula"]);
+        let w = ui.available_width();
+        let (area, _) = ui.allocate_exact_size(Vec2::new(w, 440.0), Sense::hover());
+        let lx = area.left() + 50.0;
+        // ON toggle + info + sliders icon
+        let mut on = self.dflag(d, "oled_on", true);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(lx, area.top()), Vec2::new(60.0, 26.0))));
+        ac_toggle(&mut c, &mut on, true);
+        self.dset_flag(d, "oled_on", on);
+        red_badge(ui.painter(), Pos2::new(lx + 76.0, area.top() + 11.0), "i");
+        let sc = Pos2::new(lx + 278.0, area.top() + 11.0);
+        for (k, kx) in [(-6.0f32, 3.0f32), (0.0, -3.0), (6.0, 2.0)] {
+            ui.painter().line_segment([sc + Vec2::new(-9.0, k), sc + Vec2::new(9.0, k)], Stroke::new(1.2, acui::TEXT));
+            ui.painter().circle_filled(sc + Vec2::new(kx, k), 2.2, acui::TEXT);
+        }
+        let modes = ["Görüntü veya animasyon", "Özel bilgi başlığı", "Müzik Modu", "Sistem Bilgisi"];
+        let mode = self.dsel(d, "oled_mode", 0);
+        for (i, m) in modes.iter().enumerate() {
+            let r = Rect::from_min_size(Pos2::new(lx, area.top() + 40.0 + i as f32 * 42.0), Vec2::new(290.0, 36.0));
+            if list_card(ui, r, m, mode == i, false).clicked() {
+                self.dset(d, "oled_mode", i);
+            }
+        }
+        let rx = lx + 340.0;
+        let right = Rect::from_min_max(Pos2::new(rx, area.top()), area.max);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(right));
+        match mode {
+            0 => {
+                let custom = self.dflag(d, "oled_custom", false);
+                if ac_radio(&mut c, "Önayar animasyonu", !custom, false, true) {
+                    self.dset_flag(d, "oled_custom", false);
+                }
+                c.add_space(12.0);
+                let presets = ["rog_ani_6", "rog_ani_1", "firework", "rog_ani_4", "heartbeat", "rog_ani_8"];
+                let ps = self.dsel(d, "oled_preset", 0);
+                let (grid, _) = c.allocate_exact_size(Vec2::new(3.0 * 192.0, 2.0 * 74.0), Sense::hover());
+                for (i, pre) in presets.iter().enumerate() {
+                    let r = Rect::from_min_size(grid.min + Vec2::new(20.0 + (i % 3) as f32 * 192.0, (i / 3) as f32 * 74.0), Vec2::new(168.0, 52.0));
+                    let resp = c.interact(r, c.scope_id().with(("oledp", i)), Sense::click());
+                    c.painter().rect_filled(r, 3.0, Color32::BLACK);
+                    if let Some((t, s)) = self.view_bmp(&c, "6789", pre, 256, true) {
+                        paint_fit(c.painter(), t, s, r.shrink(3.0), Color32::WHITE);
+                    }
+                    let sel = ps == i && !custom;
+                    c.painter().rect_stroke(r, 3.0, Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { Color32::from_rgb(0xE0, 0x1E, 0x4A) } else { Color32::from_rgb(0x88, 0x88, 0x88) }), egui::StrokeKind::Inside);
+                    if resp.clicked() {
+                        self.dset(d, "oled_preset", i);
+                        self.dset_flag(d, "oled_custom", false);
+                    }
+                }
+                c.add_space(30.0);
+                if ac_radio(&mut c, "Özel görüntü/animasyon (Bu resim/animasyon, tüm profillerle otomatik olarak eşitlenecektir.)", custom, false, true) {
+                    self.dset_flag(d, "oled_custom", true);
+                }
+                c.add_space(10.0);
+                c.horizontal(|ui| {
+                    ui.add_space(30.0);
+                    ui.vertical(|ui| {
+                        label(ui, "Yükleme Animasyonu", f_semi(13.0), acui::DISABLED);
+                        label(ui, "Desteklenen biçimler: JPEG, PNG, GIF, BMP", f_reg(11.5), acui::DISABLED);
+                        ui.add_space(10.0);
+                        ac_button(ui, "Dosya Yükle", false);
+                    });
+                });
+            }
+            1 => {
+                label(&mut c, "Özel bilgi başlığı", f_semi(15.0), acui::TEXT);
+                c.add_space(8.0);
+                let mut t = self.texts.get("kb_oled_text").cloned().unwrap_or_default();
+                c.add(egui::TextEdit::multiline(&mut t).desired_width(320.0).desired_rows(3).hint_text("Metin girin (yalnızca İngilizce)"));
+                self.texts.insert("kb_oled_text", t);
+            }
+            2 => label(&mut c, "Müzik Modu", f_semi(15.0), acui::TEXT),
+            _ => label(&mut c, "Sistem Bilgisi", f_semi(15.0), acui::TEXT),
+        }
+    }
+
+    // ---------------------------------------------------------------- mouse (teal web-view style)
+
+    fn mouse_perf(&mut self, ui: &mut egui::Ui, d: Dev) {
+        self.top_buttons(ui, d, &["Sıfırla"]);
+        let w = ui.available_width();
+        let (area, _) = ui.allocate_exact_size(Vec2::new(w, 330.0), Sense::hover());
+        let p = ui.painter().clone();
+        p.text(area.min + Vec2::new(0.0, 10.0), Align2::LEFT_CENTER, "Hassaslık", f_semi(15.0), acui::TEXT);
+        let stage = self.dsel(d, "dpi_stage", 2);
+        let defaults = [400usize, 800, 1600, 3200];
+        let dots = [Color32::RED, Color32::from_rgb(0xB0, 0x20, 0xE0), Color32::from_rgb(0x30, 0x60, 0xFF), Color32::from_rgb(0x30, 0xE0, 0x30)];
+        let keys: [&'static str; 4] = ["dpi0", "dpi1", "dpi2", "dpi3"];
+        for i in 0..4 {
+            let x = area.left() + 12.0 + i as f32 * 93.0;
+            let sel = stage == i;
+            let red = Color32::from_rgb(0xE0, 0x1E, 0x4A);
+            p.text(Pos2::new(x + 32.0, area.top() + 40.0), Align2::CENTER_CENTER, format!("DPI {}", i + 1), f_semi(12.0), if sel { red } else { acui::TEXT });
+            let r = Rect::from_min_size(Pos2::new(x, area.top() + 52.0), Vec2::new(64.0, 78.0));
+            let resp = ui.interact(r, ui.scope_id().with(("dpicard", i)), Sense::click());
+            p.rect_filled(r, 0.0, Color32::from_rgb(0x0C, 0x0C, 0x0C));
+            p.rect_stroke(r, 0.0, Stroke::new(1.0, if sel { red } else { Color32::from_rgb(0x99, 0x99, 0x99) }), egui::StrokeKind::Inside);
+            if sel {
+                p.circle_stroke(Pos2::new(r.center().x, r.top() + 17.0), 7.5, Stroke::new(1.3, Color32::WHITE));
+            }
+            p.circle_filled(Pos2::new(r.center().x, r.top() + 17.0), 6.0, dots[i]);
+            let v = self.dsel(d, keys[i], defaults[i]);
+            p.text(Pos2::new(r.center().x, r.top() + 44.0), Align2::CENTER_CENTER, v.to_string(), f_reg(15.0), acui::TEXT);
+            if resp.clicked() {
+                self.dset(d, "dpi_stage", i);
+            }
+        }
+        // DPI value + slider
+        let cur = self.dsel(d, keys[stage], defaults[stage]);
+        let sx = area.left() + 410.0;
+        p.text(Pos2::new(sx, area.top() + 72.0), Align2::LEFT_CENTER, "DPI", f_semi(15.0), acui::TEXT);
+        let vb = Rect::from_min_size(Pos2::new(sx + 34.0, area.top() + 60.0), Vec2::new(76.0, 24.0));
+        p.rect_stroke(vb, 0.0, Stroke::new(1.0, Color32::from_rgb(0x66, 0x66, 0x66)), egui::StrokeKind::Inside);
+        p.text(vb.center(), Align2::CENTER_CENTER, cur.to_string(), f_reg(14.0), acui::TEXT2);
+        let s0 = vb.right() + 12.0;
+        let s1 = area.right() - 4.0;
+        let ty = area.top() + 76.0;
+        p.text(Pos2::new(s0, area.top() + 54.0), Align2::LEFT_CENTER, "100", f_reg(14.0), acui::TEXT2);
+        p.text(Pos2::new(s1, area.top() + 54.0), Align2::RIGHT_CENTER, "36000", f_reg(14.0), acui::TEXT2);
+        p.line_segment([Pos2::new(s0, ty), Pos2::new(s1, ty)], Stroke::new(4.0, Color32::from_rgb(0x55, 0x55, 0x55)));
+        let frac = (cur as f32 - 100.0) / 35900.0;
+        let tx = s0 + (s1 - s0) * frac;
+        p.line_segment([Pos2::new(s0, ty), Pos2::new(tx, ty)], Stroke::new(4.0, Color32::from_rgb(0x2E, 0x8B, 0xFF)));
+        p.add(Shape::convex_polygon(vec![Pos2::new(tx - 5.0, ty - 2.0), Pos2::new(tx, ty - 7.0), Pos2::new(tx + 5.0, ty - 2.0), Pos2::new(tx + 5.0, ty + 8.0), Pos2::new(tx - 5.0, ty + 8.0)], Color32::from_rgb(0xDD, 0xDD, 0xDD), Stroke::NONE));
+        let sr = Rect::from_min_max(Pos2::new(s0, ty - 12.0), Pos2::new(s1, ty + 12.0));
+        let sresp = ui.interact(sr, ui.scope_id().with("dpislider"), Sense::click_and_drag());
+        if sresp.dragged() || sresp.clicked() {
+            if let Some(pos) = sresp.interact_pointer_pos() {
+                let f = ((pos.x - s0) / (s1 - s0)).clamp(0.0, 1.0);
+                let v = ((100.0 + f * 35900.0) / 50.0).round() as usize * 50;
+                self.dset(d, keys[stage], v.clamp(100, 36000));
+            }
+        }
+        let mut notif = self.dflag(d, "dpi_notif", true);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(area.min + Vec2::new(12.0, 142.0), Vec2::new(400.0, 28.0))));
+        ac_check(&mut c, "DPI değişiklik bildirimini göster", &mut notif, true);
+        self.dset_flag(d, "dpi_notif", notif);
+        // second row: polling / angle snapping / angle tuning
+        let cw = w / 3.0;
+        let y2 = area.top() + 196.0;
+        p.text(Pos2::new(area.left(), y2), Align2::LEFT_CENTER, "Sorgulama hızı", f_semi(15.0), acui::TEXT);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(area.left(), y2 + 20.0), Vec2::new(cw - 60.0, 80.0))));
+        let poll = self.dsel(d, "poll", 3);
+        if let Some(i) = dot_slider(&mut c, "poll", &["125", "250", "500", "1000"], poll, cw - 60.0, Some("Hz"), false) {
+            self.dset(d, "poll", i);
+        }
+        let ax = area.left() + cw;
+        p.text(Pos2::new(ax, y2), Align2::LEFT_CENTER, "Açı Kapama", f_semi(15.0), acui::TEXT);
+        let mut snap = self.dflag(d, "snap", false);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(ax + 126.0, y2 - 11.0), Vec2::new(60.0, 24.0))));
+        ac_toggle(&mut c, &mut snap, true);
+        self.dset_flag(d, "snap", snap);
+        // zigzag illustration
+        let zy = y2 + 72.0;
+        let z0 = ax + 90.0;
+        let pts: Vec<Pos2> = [(0.0, 0.0), (40.0, -4.0), (70.0, 4.0), (100.0, -12.0), (130.0, 10.0), (170.0, -8.0)].iter().map(|(x, y)| Pos2::new(z0 + x, zy + if snap { 0.0 } else { *y })).collect();
+        gradient_line(&p, Pos2::new(z0 - 20.0, zy), Pos2::new(z0 + 190.0, zy), 18.0, Color32::from_rgba_unmultiplied(90, 20, 40, 0), Color32::from_rgba_unmultiplied(120, 20, 50, 120));
+        p.add(Shape::line(pts, Stroke::new(2.0, Color32::from_rgb(0xDD, 0xDD, 0xDD))));
+        p.text(Pos2::new(z0 - 4.0, zy - 2.0), Align2::RIGHT_CENTER, "➤", f_reg(14.0), Color32::WHITE);
+        p.text(Pos2::new(z0 + 186.0, zy - 2.0), Align2::LEFT_CENTER, "➤", f_reg(14.0), Color32::from_rgb(0xFF, 0x2A, 0x5A));
+        let bx = area.left() + 2.0 * cw;
+        p.text(Pos2::new(bx, y2), Align2::LEFT_CENTER, "Açı ayarlama", f_semi(15.0), acui::TEXT);
+        if let Some((t, s)) = self.view_svg(ui, "6770", "angle", 18.0) {
+            paint_fit(ui.painter(), t, s, Rect::from_center_size(Pos2::new(area.right() - 24.0, y2 + 34.0), Vec2::splat(18.0)), Color32::WHITE);
+        }
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(bx, y2 + 20.0), Vec2::new(cw - 10.0, 80.0))));
+        let ang = self.dsel(d, "angle", 3);
+        if let Some(i) = dot_slider(&mut c, "angle", &["-20", "-10", "-5", "0", "5", "10", "20"], ang, cw - 10.0, Some(" "), false) {
+            self.dset(d, "angle", i);
+        }
+        self.preview_note(ui);
+    }
+
+    fn mouse_calib(&mut self, ui: &mut egui::Ui, d: Dev) {
+        let w = ui.available_width();
+        let (area, _) = ui.allocate_exact_size(Vec2::new(w, 600.0), Sense::hover());
+        let p = ui.painter().clone();
+        let t = p.text(area.min + Vec2::new(0.0, 16.0), Align2::LEFT_CENTER, "Yüzey Kalibrasyonu", f_bold(19.0), acui::TEXT);
+        red_badge(&p, Pos2::new(t.right() + 32.0, t.center().y), "i");
+        let manual = self.dflag(d, "calib_manual", false);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(area.min + Vec2::new(0.0, 46.0), Vec2::new(400.0, 30.0))));
+        if ac_radio(&mut c, "Önceden belirlenmiş yüzeyler", !manual, true, true) {
+            self.dset_flag(d, "calib_manual", false);
+        }
+        p.text(area.min + Vec2::new(32.0, 92.0), Align2::LEFT_CENTER, "Fare pedi", f_reg(14.0), acui::TEXT2);
+        let pads = [
+            "general_surface_n", "rog_strix_edge_n", "rog_sheath_gundam_LTD_n", "balteus_n", "balteus_qi_n", "rog_sheath_n",
+            "rog_strix_edge_COD_n", "rog_sheath_BLK_LTD_n", "rog_scabbard_n", "rog_scabbard_II_n", "rog_whetstone_n", "rog_sheath_PNK_LTD_n",
+            "rog_scabbard_II_EVA_n", "rog_sheath_electro_punk_n", "rog_hone_ace_aimlab_n", "moonstone_ace_L_b", "moonstone_ace_L_w", "fabric_n",
+            "glass_n", "metal_n", "plastic_n", "wood_n",
+        ];
+        let grid = Rect::from_min_size(area.min + Vec2::new(32.0, 108.0), Vec2::new(640.0, 250.0));
+        let ps = self.dsel(d, "pad", 0);
+        let mut gc = ui.new_child(egui::UiBuilder::new().max_rect(grid));
+        egui::ScrollArea::vertical().id_salt("pads").max_height(250.0).show(&mut gc, |ui| {
+            let (g, _) = ui.allocate_exact_size(Vec2::new(630.0, (pads.len().div_ceil(6)) as f32 * 122.0), Sense::hover());
+            for (i, pad) in pads.iter().enumerate() {
+                let r = Rect::from_min_size(g.min + Vec2::new((i % 6) as f32 * 105.0, (i / 6) as f32 * 122.0), Vec2::new(96.0, 110.0));
+                let resp = ui.interact(r, ui.scope_id().with(("pad", i)), Sense::click());
+                if let Some((t, s)) = self.view_bmp(ui, "6770", pad, 200, false) {
+                    paint_fit(ui.painter(), t, s, r.shrink(4.0), if manual { Color32::from_gray(90) } else { Color32::WHITE });
+                }
+                if ps == i && !manual {
+                    ui.painter().rect_stroke(r, 0.0, Stroke::new(2.0, acui::DEVICE_TEAL), egui::StrokeKind::Inside);
+                }
+                if resp.clicked() && !manual {
+                    self.dset(d, "pad", i);
+                }
+            }
+        });
+        // divider + lift-off distance
+        let dx = area.left() + 700.0;
+        p.line_segment([Pos2::new(dx, area.top() + 100.0), Pos2::new(dx, area.top() + 380.0)], Stroke::new(3.0, Color32::from_rgb(0x88, 0x88, 0x88)));
+        let rx = dx + 85.0;
+        p.text(Pos2::new(rx, area.top() + 112.0), Align2::LEFT_CENTER, "Kaldırma Yüksekliği", f_semi(15.0), acui::TEXT);
+        let base_y = area.top() + 222.0;
+        p.line_segment([Pos2::new(rx + 76.0, base_y), Pos2::new(rx + 276.0, base_y)], Stroke::new(3.0, Color32::from_rgb(0x88, 0x88, 0x88)));
+        let lod = self.dsel(d, "lod", 0);
+        let lift = if lod == 0 { 4.0 } else { 14.0 };
+        let mouse = Rect::from_min_size(Pos2::new(rx + 108.0, base_y - 52.0 - lift), Vec2::new(170.0, 48.0));
+        p.rect_filled(mouse, egui::CornerRadius { nw: 30, ne: 22, sw: 4, se: 8 }, Color32::from_rgb(0x5A, 0x5A, 0x5A));
+        p.line_segment([Pos2::new(mouse.left() + 8.0, mouse.bottom()), Pos2::new(mouse.right() - 8.0, mouse.bottom())], Stroke::new(3.0, Color32::from_rgb(0xA0, 0x10, 0x30)));
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(rx, area.top() + 250.0), Vec2::new(340.0, 70.0))));
+        if let Some(i) = dot_slider(&mut c, "lod", &["Düşük", "Yüksek"], lod, 340.0, None, true) {
+            self.dset(d, "lod", i);
+        }
+        // manual calibration
+        let my = area.top() + 400.0;
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(area.left(), my), Vec2::new(400.0, 30.0))));
+        if ac_radio(&mut c, "Manuel Kalibrasyon", manual, true, true) {
+            self.dset_flag(d, "calib_manual", true);
+        }
+        let tc = if manual { acui::TEXT2 } else { Color32::from_rgb(0x66, 0x66, 0x66) };
+        p.text(Pos2::new(area.left() + 32.0, my + 52.0), Align2::LEFT_CENTER, "Farenizi kalibre etmek için \"Başlat\" düğmesine tıklayın ve imleç hareket etmeye başlayana kadar farenizi gösterildiği şekilde hareket ettirin.", f_reg(13.5), tc);
+        let ir = Rect::from_min_size(Pos2::new(area.left() + 44.0, my + 78.0), Vec2::new(170.0, 110.0));
+        if let Some((t, s)) = self.view_bmp(ui, "6770", "icn_calibration_l", 340, false) {
+            paint_fit(ui.painter(), t, s, ir, if manual { Color32::WHITE } else { Color32::from_gray(110) });
+        }
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(area.left() + 250.0, my + 112.0), Vec2::new(140.0, 34.0))));
+        ac_button(&mut c, "Başlat", false);
+    }
+
+    fn mouse_power(&mut self, ui: &mut egui::Ui, d: Dev, b: Option<&Battery>) {
+        let w = ui.available_width();
+        let (area, _) = ui.allocate_exact_size(Vec2::new(w, 640.0), Sense::hover());
+        let p = ui.painter().clone();
+        if let Some((t, s)) = self.view_svg(ui, "6770", "power_illus", 620.0) {
+            let r = Rect::from_min_max(Pos2::new(area.left() + 520.0, area.top() + 60.0), Pos2::new(area.right(), area.top() + 520.0));
+            paint_fit(&p, t, s, r, Color32::from_rgb(0x70, 0x80, 0x86));
+        }
+        p.text(area.min + Vec2::new(0.0, 10.0), Align2::LEFT_CENTER, "Kablosuz Güç Tasarrufu Seçenekleri:", f_bold(19.0), acui::TEXT);
+        let lx = area.left() + 24.0;
+        p.text(Pos2::new(lx, area.top() + 60.0), Align2::LEFT_CENTER, "Pil yüzdesi", f_semi(14.0), acui::TEXT);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(lx, area.top() + 88.0), Vec2::new(300.0, 44.0))));
+        ac_battery(&mut c, b.map(|b| b.pct), b.is_some_and(|b| b.charging), 5);
+        p.text(Pos2::new(lx, area.top() + 160.0), Align2::LEFT_CENTER, "Pil bildirimi", f_semi(14.0), acui::TEXT);
+        let ib = Rect::from_min_size(Pos2::new(lx, area.top() + 192.0), Vec2::new(50.0, 50.0));
+        p.rect_stroke(ib, 0.0, Stroke::new(1.0, Color32::from_rgb(0x99, 0x99, 0x99)), egui::StrokeKind::Inside);
+        if let Some((t, s)) = self.view_svg(ui, "6770", "battery_notif_n", 40.0) {
+            paint_fit(ui.painter(), t, s, ib.shrink(6.0), Color32::WHITE);
+        }
+        let g = p.layout("Düşük pil bildirim başlıklarını etkinleştirmek ve görev çubuğu bildirim alanında pil bilgilerini göstermek için soldaki simgeye tıklayın.".into(), f_reg(14.0), acui::TEXT2, 300.0);
+        p.galley(Pos2::new(lx + 70.0, area.top() + 186.0), g, acui::TEXT2);
+        p.text(Pos2::new(lx, area.top() + 296.0), Align2::LEFT_CENTER, "Pil Yüzdesine Ulaşıldığında Aydınlatma Uyarısı:", f_semi(14.0), acui::TEXT);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(lx, area.top() + 316.0), Vec2::new(370.0, 70.0))));
+        let wv = self.dsel(d, "warn", 2);
+        if let Some(i) = dot_slider(&mut c, "warn", &["Asla", "10%", "20%", "30%", "40%", "50%"], wv, 370.0, None, true) {
+            self.dset(d, "warn", i);
+        }
+        p.text(Pos2::new(lx, area.top() + 446.0), Align2::LEFT_CENTER, "Uyku Modundan Önce Boşta Kalma Süresi:", f_semi(14.0), acui::TEXT);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(lx, area.top() + 466.0), Vec2::new(370.0, 90.0))));
+        let sv = self.dsel(d, "sleep", 2);
+        if let Some(i) = dot_slider(&mut c, "sleep", &["1", "2", "3", "5", "10", "Asla"], sv, 370.0, Some("Dakika"), true) {
+            self.dset(d, "sleep", i);
+        }
+        self.preview_note(ui);
+    }
+
+    // ---------------------------------------------------------------- keyboard / headset power (red AC style)
+
+    fn power(&mut self, ui: &mut egui::Ui, d: Dev, b: Option<&Battery>, sleep: &[&str], sleep_def: usize) {
+        stripe_title(ui, "Kablosuz Güç Tasarrufu Seçenekleri:");
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            ui.add_space(34.0);
+            let bars = if d == Dev::Headset { 8 } else { 5 };
+            let (r, _) = ui.allocate_exact_size(Vec2::new(44.0, 30.0), Sense::hover());
+            let body = Rect::from_min_size(r.min + Vec2::new(0.0, 4.0), Vec2::new(38.0, 22.0));
+            let p = ui.painter();
+            p.rect_stroke(body, 2.0, Stroke::new(2.0, acui::TEXT), egui::StrokeKind::Inside);
+            p.rect_filled(Rect::from_min_size(Pos2::new(body.right(), body.center().y - 4.0), Vec2::new(3.0, 8.0)), 0.0, acui::TEXT);
+            let lit = b.map_or(0, |b| ((b.pct as f32 / 100.0) * bars as f32).ceil() as usize).min(bars);
+            let inner = body.shrink(4.0);
+            let bw = inner.width() / bars as f32;
+            for i in 0..lit {
+                p.rect_filled(Rect::from_min_size(Pos2::new(inner.left() + i as f32 * bw, inner.top()), Vec2::new(bw - 1.5, inner.height())), 0.0, acui::TEXT);
+            }
+            ui.add_space(8.0);
+            ui.label(RichText::new(b.map_or("—".into(), |b| format!("{}%", b.pct))).font(f_bold(20.0)).color(acui::TEXT));
+        });
+        ui.add_space(26.0);
+        let mut open_notif = false;
+        card_row(ui, "Pil bildirimi", Some("Düşük pil bildirim afişlerini etkinleştirmek ve görev çubuğu bildirim alanında pil bilgilerini göstermek için düğmeye tıklayın."), |ui| {
+            open_notif = ac_button(ui, "Şimdi Aç", true);
+        });
+        if open_notif {
+            let name = match d { Dev::Keyboard => "ROG AZOTH", Dev::Headset => "ROG DELTA II", _ => "ROG GLADIUS III" };
+            let pct = b.map_or("—".to_string(), |b| format!("%{}", b.pct));
+            worker::notify(&format!("{name}: {pct}"), "Pil bildirimleri açık: %20 ve %10'da uyarı gösterilir.");
+        }
+        let mut w = self.dsel(d, "warn", 1);
+        let chevron = d == Dev::Headset;
+        card_row(ui, "Pil Yüzdesine Ulaşıldığında Aydınlatma Uyarısı:", None, |ui| {
+            if chevron {
+                chevron_down(ui);
+                ui.add_space(20.0);
+            }
+            if let Some(i) = ac_combo(ui, &format!("{d:?}warn"), 200.0, &["10%", "20%", "30%", "40%", "50%"], w, true) {
+                w = i;
+            }
+        });
+        self.dset(d, "warn", w);
+        let mut sl = self.dsel(d, "sleep", sleep_def);
+        card_row(ui, "Uyku Modundan Önce Boşta Kalma Süresi:", None, |ui| {
+            if let Some(i) = ac_combo(ui, &format!("{d:?}sleep"), 200.0, sleep, sl, true) {
+                sl = i;
+            }
+        });
+        self.dset(d, "sleep", sl);
+        if d == Dev::Keyboard {
+            let mut ps = self.dflag(d, "powersave", false);
+            card_row(ui, "Güç tasarrufu modu", None, |ui| {
+                chevron_down(ui);
+                ui.add_space(30.0);
+                ac_toggle(ui, &mut ps, true);
+            });
+            self.dset_flag(d, "powersave", ps);
+        }
+        self.preview_note(ui);
+    }
+
+    // ---------------------------------------------------------------- headset
+
+    fn hs_sound(&mut self, ui: &mut egui::Ui, d: Dev) {
+        stripe_title(ui, "Ses Optimizasyonu");
+        let w = ui.available_width();
+        let (area, _) = ui.allocate_exact_size(Vec2::new(w, 500.0), Sense::hover());
+        let img = Rect::from_min_size(area.min + Vec2::new(0.0, 80.0), Vec2::new(300.0, 380.0));
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(img));
+        self.photo(&mut c, "hs_line|delta", img.size());
+        let x = area.left() + 360.0;
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x, area.top()), Vec2::new(760.0, 40.0))).layout(Layout::left_to_right(Align::Center)));
+        let mut pre = self.dsel(d, "preset", 3);
+        if let Some(i) = ac_combo(&mut c, "hs_preset", 595.0, &["İletişim", "Düz", "FPS", "Oyun", "Film", "Müzik", "Yarış", "RPG", "Özelleştir"], pre, true) {
+            pre = i;
+        }
+        self.dset(d, "preset", pre);
+        c.add_space(20.0);
+        if ac_button(&mut c, "Sıfırla", true) {
+            self.dset(d, "preset", 3);
+        }
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x, area.top() + 62.0), Vec2::new(420.0, 40.0))));
+        let mut st = self.dsel(d, "eq_sub", 0);
+        underline_tabs(&mut c, &["Ekolayzer", "Optimize edildi", "Evrim Geliştir"], &mut st);
+        self.dset(d, "eq_sub", st);
+        let p = ui.painter().clone();
+        p.line_segment([Pos2::new(x, area.top() + 100.0), Pos2::new(x + 408.0, area.top() + 100.0)], Stroke::new(1.0, Color32::from_rgb(0x55, 0x55, 0x55)));
+        let bx = Rect::from_min_size(Pos2::new(x, area.top() + 124.0), Vec2::new(760.0, 358.0));
+        p.rect_stroke(bx, 4.0, Stroke::new(1.0, Color32::from_rgb(0xE0, 0xE0, 0xE0)), egui::StrokeKind::Inside);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(bx.min + Vec2::new(50.0, 32.0), Vec2::new(660.0, 34.0))).layout(Layout::left_to_right(Align::Center)));
+        ac_combo(&mut c, "eq_def", 580.0, &["Varsayılan"], 0, false);
+        c.add_space(26.0);
+        let mut on = false;
+        ac_toggle(&mut c, &mut on, false);
+        let bands = ["125", "250", "500", "1K", "2K", "4K", "8K", "16K"];
+        let bx0 = bx.left() + 65.0;
+        let pitch = 90.0;
+        for (gi, (g, from, to)) in [("Düşük", 0usize, 1usize), ("Orta", 2, 4), ("Yüksek", 5, 7)].iter().enumerate() {
+            let cx = (bx0 + *from as f32 * pitch + bx0 + *to as f32 * pitch) / 2.0;
+            p.text(Pos2::new(cx, bx.top() + 100.0), Align2::CENTER_CENTER, *g, f_semi(13.0), acui::TEXT);
+            if gi < 2 {
+                let sx = bx0 + (*to as f32 + 0.5) * pitch;
+                let mut yy = bx.top() + 88.0;
+                while yy < bx.top() + 112.0 {
+                    p.line_segment([Pos2::new(sx, yy), Pos2::new(sx, yy + 2.0)], Stroke::new(1.0, acui::TEXT2));
+                    yy += 4.0;
+                }
+            }
+        }
+        let (y0, y1) = (bx.top() + 130.0, bx.top() + 300.0);
+        p.line_segment([Pos2::new(bx0, (y0 + y1) / 2.0), Pos2::new(bx0 + 7.0 * pitch, (y0 + y1) / 2.0)], Stroke::new(1.0, Color32::from_rgb(0x66, 0x66, 0x66)));
+        for (i, f) in bands.iter().enumerate() {
+            let cx = bx0 + i as f32 * pitch;
+            p.line_segment([Pos2::new(cx, y0), Pos2::new(cx, y1)], Stroke::new(4.0, Color32::from_rgb(0x44, 0x44, 0x44)));
+            let th = Rect::from_center_size(Pos2::new(cx, (y0 + y1) / 2.0), Vec2::new(18.0, 12.0));
+            p.rect_filled(th, 1.0, Color32::from_rgb(0x5A, 0x5A, 0x5A));
+            for k in [-2.0, 0.0, 2.0] {
+                p.line_segment([Pos2::new(th.left() + 4.0, th.center().y + k), Pos2::new(th.right() - 4.0, th.center().y + k)], Stroke::new(0.8, Color32::from_rgb(0x99, 0x99, 0x99)));
+            }
+            p.text(Pos2::new(cx, bx.bottom() - 38.0), Align2::CENTER_CENTER, *f, f_semi(13.0), acui::TEXT);
+        }
+        self.preview_note(ui);
+    }
+
+    fn hs_mic(&mut self, ui: &mut egui::Ui, d: Dev) {
+        self.top_buttons(ui, d, &["Sıfırla"]);
+        for (k, t, desc) in [("mic_ng", "Gürültü Geçidi", "Net oyun içi iletişim için gürültüleri filtreleme"), ("mic_pv", "Mükemmel Ses", "Net iletişim sağlamak için vokal sesi artırma")] {
+            let kk: &'static str = if k == "mic_ng" { "mic_ng" } else { "mic_pv" };
+            let mut on = self.dflag(d, kk, false);
+            card_row(ui, t, Some(desc), |ui| {
+                ac_toggle(ui, &mut on, true);
+                ui.add_space(18.0);
+                let mut v = 0.0;
+                red_slider(ui, kk, &mut v, 200.0, false);
+            });
+            self.dset_flag(d, kk, on);
+        }
+        let mut aec = self.dflag(d, "mic_aec", false);
+        card_row(ui, "Yankı Engelleme ve Gürültü Azaltma", None, |ui| {
+            chevron_down(ui);
+            ui.add_space(30.0);
+            ac_toggle(ui, &mut aec, true);
+        });
+        self.dset_flag(d, "mic_aec", aec);
+        self.preview_note(ui);
+    }
+
+    fn hs_settings(&mut self, ui: &mut egui::Ui, d: Dev) {
+        let mut sub = self.dsel(d, "set_sub", 0);
+        segmented(ui, &["Ses Düzeyi", "Gelişmiş", "Kısayol Tuşu Talimatı"], &mut sub);
+        self.dset(d, "set_sub", sub);
+        if sub != 0 {
+            return self.hs_settings_other(ui, d, sub);
+        }
+        let w = ui.available_width();
+        let (r, _) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::hover());
+        stripes_at(ui.painter(), Pos2::new(r.left(), r.center().y - 5.75), acui::ROG_RED);
+        ui.painter().text(Pos2::new(r.left() + 38.0, r.center().y), Align2::LEFT_CENTER, "Oynat", f_reg(15.0), acui::TEXT);
+        ui.painter().text(Pos2::new(r.right(), r.center().y), Align2::RIGHT_CENTER, "Varsayılan Oynatma Aygıtı", f_reg(15.0), acui::TEXT);
+        ui.add_space(10.0);
+        let mut vol = self.texts.get("hs_vol").and_then(|v| v.parse().ok()).unwrap_or(0.32f32);
+        card_row(ui, "Ses Düzeyi", Some("Bu aygıt yalnızca varsayılan aygıt olarak ayarlandığında sistem sesini kontrol edebilir."), |ui| {
+            red_slider(ui, "hs_vol", &mut vol, 238.0, true);
+            ui.add_space(14.0);
+            label(ui, "\u{E995}", f_icon(18.0), acui::TEXT);
+        });
+        self.texts.insert("hs_vol", vol.to_string());
+        for (k, t, desc) in [("e1", "Kanal karıştırıcı gösterge tablosu", None), ("e2", "Kanal Ses Düzeyi", Some("Sistemdeki her kanalın ses seviyesini gösterir.")), ("e3", "Biçimlendir", None)] {
+            let kk: &'static str = match k { "e1" => "hs_e1", "e2" => "hs_e2", _ => "hs_e3" };
+            let mut o = self.flag(kk, false);
+            expander_row(ui, t, desc, &mut o);
+            self.flags.insert(kk, o);
+        }
+        ui.add_space(24.0);
+        let (r, _) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::hover());
+        stripes_at(ui.painter(), Pos2::new(r.left(), r.center().y - 5.75), acui::ROG_RED);
+        ui.painter().text(Pos2::new(r.left() + 38.0, r.center().y), Align2::LEFT_CENTER, "Kayıt", f_reg(15.0), acui::TEXT);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(Layout::right_to_left(Align::Center)));
+        ac_button(&mut c, "Varsayılan olarak ayarla", false);
+        ui.add_space(10.0);
+        let mut mic = self.texts.get("hs_mic").and_then(|v| v.parse().ok()).unwrap_or(1.0f32);
+        card_row(ui, "Ses Düzeyi", Some("Bu aygıt yalnızca varsayılan aygıt olarak ayarlandığında sistem sesini kontrol edebilir."), |ui| {
+            red_slider(ui, "hs_mic", &mut mic, 238.0, true);
+            ui.add_space(14.0);
+            label(ui, "\u{E720}", f_icon(18.0), acui::TEXT);
+        });
+        self.texts.insert("hs_mic", mic.to_string());
+        let mut listen = self.dflag(d, "listen", false);
+        card_row(ui, "Bu Cihazı Dinle", None, |ui| {
+            ac_toggle(ui, &mut listen, true);
+        });
+        self.dset_flag(d, "listen", listen);
+        self.preview_note(ui);
     }
 
     /// Effect grid on the left, effect options panel on the right.
@@ -347,63 +921,10 @@ impl GearHubApp {
         self.preview_note(ui);
     }
 
-    fn power(&mut self, ui: &mut egui::Ui, d: Dev, b: Option<&Battery>, sleep: &[&str], sleep_def: usize) {
-        stripe_title(ui, "Kablosuz Güç Tasarrufu Seçenekleri:");
-        ui.horizontal(|ui| {
-            ui.add_space(20.0);
-            big_battery(ui, b);
-        });
-        ui.add_space(12.0);
-        card_row(ui, "Pil bildirimi", Some("Düşük pil bildirim afişlerini etkinleştirmek ve görev çubuğu bildirim alanında pil bilgilerini göstermek için düğmeye tıklayın."), |ui| {
-            ac_button(ui, "Açık", false);
-        });
-        let mut w = self.dsel(d, "warn", 1);
-        card_row(ui, "Pil Yüzdesine Ulaşıldığında Aydınlatma Uyarısı:", None, |ui| {
-            if let Some(i) = ac_combo(ui, &format!("{d:?}warn"), 200.0, &["10%", "20%", "30%", "40%", "50%"], w, true) {
-                w = i;
-            }
-        });
-        self.dset(d, "warn", w);
-        let mut sl = self.dsel(d, "sleep", sleep_def);
-        card_row(ui, "Uyku Modundan Önce Boşta Kalma Süresi:", None, |ui| {
-            if let Some(i) = ac_combo(ui, &format!("{d:?}sleep"), 200.0, sleep, sl, true) {
-                sl = i;
-            }
-        });
-        self.dset(d, "sleep", sl);
-        if d == Dev::Keyboard {
-            let mut ps = self.dflag(d, "powersave", false);
-            card_row(ui, "Güç tasarrufu modu", None, |ui| {
-                ac_toggle(ui, &mut ps, true);
-            });
-            self.dset_flag(d, "powersave", ps);
-        }
-        self.preview_note(ui);
-    }
-
-    fn kb_keys(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_top(|ui| {
-            let (r, _) = ui.allocate_exact_size(Vec2::new(620.0, 250.0), Sense::hover());
-            draw_keyboard_75(ui.painter(), r);
-            ui.add_space(40.0);
-            egui::Frame::new().stroke(Stroke::new(1.0, acui::BORDER)).inner_margin(Margin::same(20)).show(ui, |ui| {
-                ui.set_width(380.0);
-                ui.set_min_height(380.0);
-                acui::wrap_text(ui, "Lütfen bir tekli tuş seçin ve tuşun ayarlarını düzenleyin.", 14.0, acui::TEXT2, 360.0);
-                ui.add_space(30.0);
-                stripe_title(ui, "Oyun modu tercihi:");
-                let mut a = self.flag("kb_alttab", false);
-                ui.checkbox(&mut a, RichText::new("Alt + Tab devre dışı bırak").font(f_reg(14.0)).color(acui::TEXT));
-                self.flags.insert("kb_alttab", a);
-                let mut f4 = self.flag("kb_altf4", false);
-                ui.checkbox(&mut f4, RichText::new("Alt + F4 devre dışı bırak").font(f_reg(14.0)).color(acui::TEXT));
-                self.flags.insert("kb_altf4", f4);
-            });
-        });
-        self.preview_note(ui);
-    }
-
     /// "Düğmeler" tab, laid out like AC's GLADIUS III page (device key 6770).
+    /// Hovering a slot (or the part on the drawing) lights that part using AC's
+    /// own `_h` overlay; the selected button shows the `_p` overlay. Part boxes
+    /// come from AC's CSS (mouse view is a 250x450 box).
     fn mouse_buttons(&mut self, ui: &mut egui::Ui) {
         let d = Dev::Mouse;
         let teal = acui::DEVICE_TEAL;
@@ -413,46 +934,71 @@ impl GearHubApp {
         let w = ui.available_width();
         let (area, _) = ui.allocate_exact_size(Vec2::new(w, 570.0), Sense::hover());
         let base = area.min;
-        // help "?"
         let help_c = base + Vec2::new(273.0, 78.0);
-        match acui::device_view_file("6770", "help_n").and_then(|p| self.assets.svg_file(ui.ctx(), &p, 18.0)) {
+        match self.view_svg(ui, "6770", "help_n", 18.0) {
             Some((t, _)) => paint_tex(ui.painter(), t, Rect::from_center_size(help_c, Vec2::splat(18.0)), Color32::WHITE),
-            None => {
-                ui.painter().circle_stroke(help_c, 8.0, Stroke::new(1.3, acui::ROG_RED));
-                ui.painter().text(help_c, Align2::CENTER_CENTER, "?", f_bold(11.0), acui::ROG_RED);
-            }
+            None => red_badge(ui.painter(), help_c, "?"),
         }
-        // mouse drawing (top or side view)
-        let prefix = if view == 1 { "p711_pic" } else { "p711_left_pic" };
-        let img_rect = Rect::from_center_size(base + Vec2::new(374.0, 295.0), Vec2::new(230.0, 400.0));
-        match acui::device_view_file("6770", prefix).and_then(|p| self.assets.svg_file(ui.ctx(), &p, 400.0)) {
-            Some((t, size)) => {
-                let k = (img_rect.width() / size.x).min(img_rect.height() / size.y);
-                paint_tex(ui.painter(), t, Rect::from_center_size(img_rect.center(), size * k), Color32::WHITE);
-            }
-            None => {
-                let mut c = ui.new_child(egui::UiBuilder::new().max_rect(img_rect));
-                self.photo(&mut c, "mouse_line|gladius", img_rect.size());
-            }
-        }
-        // button slots: (label, reassignable)
-        let left: Vec<(&str, bool)>;
-        let right: Vec<(&str, bool)>;
-        if view == 1 {
-            left = vec![("Sol düğme", false), ("Yukarı kaydır", true), ("Kaydırma tıklama", true)];
-            right = vec![("Aşağı kaydır", true), ("DPI anahtarı", true), ("Sağ düğme", true)];
+        // (slot label, reassignable, column 0=left/1=right, row, overlay prefix, css box x,y,w,h)
+        type Part = (&'static str, bool, usize, usize, &'static str, [f32; 4]);
+        let parts: Vec<Part> = if view == 1 {
+            vec![
+                ("Sol düğme", false, 0, 0, "leftbutton", [5.0, 0.0, 102.0, 239.0]),
+                ("Yukarı kaydır", true, 0, 1, "scrollup", [105.0, 48.0, 35.0, 26.0]),
+                ("Kaydırma tıklama", true, 0, 2, "scrollclick", [105.0, 70.0, 35.0, 28.0]),
+                ("Aşağı kaydır", true, 1, 0, "scrolldown", [105.0, 95.0, 35.0, 26.0]),
+                ("DPI anahtarı", true, 1, 1, "dpiswitch", [102.0, 136.0, 24.0, 55.0]),
+                ("Sağ düğme", true, 1, 2, "rightbutton", [135.0, 0.0, 103.0, 205.0]),
+            ]
         } else {
-            left = vec![("İleri", true), ("Geri", true)];
-            right = vec![];
+            vec![("İleri", true, 0, 0, "forward", [132.0, 137.0, 29.0, 79.0]), ("Geri", true, 0, 1, "backward", [134.0, 205.0, 26.0, 84.0])]
+        };
+        // mouse box (250x450 in AC's CSS) scaled into our image area
+        let k = 400.0 / 450.0;
+        let mbox = Rect::from_center_size(base + Vec2::new(374.0, 295.0), Vec2::new(250.0, 450.0) * k);
+        let prefix = if view == 1 { "p711_pic" } else { "p711_left_pic" };
+        match self.view_svg(ui, "6770", prefix, 450.0) {
+            Some((t, size)) => paint_fit(ui.painter(), t, size, mbox, Color32::WHITE),
+            None => {
+                let mut c = ui.new_child(egui::UiBuilder::new().max_rect(mbox));
+                self.photo(&mut c, "mouse_line|gladius", mbox.size());
+            }
         }
+        let part_rect = |b: [f32; 4]| Rect::from_min_size(mbox.min + Vec2::new(b[0], b[1]) * k, Vec2::new(b[2], b[3]) * k);
         let ys = [203.0, 295.0, 387.0];
-        let mut clicked = None;
-        for (col, (x, list)) in [(22.0f32, &left), (512.0f32, &right)].into_iter().enumerate() {
-            for (i, (lbl, enabled)) in list.iter().enumerate() {
-                let r = Rect::from_center_size(base + Vec2::new(x + 120.0, ys[i]), Vec2::new(240.0, 32.0));
-                let idx = view * 10 + col * 3 + i;
-                if button_slot(ui, r, lbl, sel == idx, *enabled, teal).clicked() {
-                    clicked = Some(idx);
+        let mut hovered: Option<usize> = None;
+        let mut clicked: Option<usize> = None;
+        for (i, (lbl, enabled, col, row, _, bx)) in parts.iter().enumerate() {
+            let idx = view * 10 + col * 3 + row;
+            let x = if *col == 0 { 22.0 } else { 512.0 };
+            let r = Rect::from_center_size(base + Vec2::new(x + 120.0, ys[*row]), Vec2::new(240.0, 32.0));
+            let resp = button_slot(ui, r, lbl, sel == idx, *enabled, teal);
+            // the part on the drawing is clickable too
+            let presp = ui.interact(part_rect(*bx), ui.scope_id().with(("part", view, i)), if *enabled { Sense::click() } else { Sense::hover() });
+            if *enabled && (resp.hovered() || presp.hovered()) {
+                hovered = Some(i);
+            }
+            if *enabled && (resp.clicked() || presp.clicked()) {
+                clicked = Some(idx);
+            }
+            if resp.hovered() {
+                resp.on_hover_text(*lbl);
+            }
+        }
+        // overlays: selected = _p, hovered = _h
+        for (i, (_, _, col, row, ov, bx)) in parts.iter().enumerate() {
+            let idx = view * 10 + col * 3 + row;
+            // AC shows the teal "_h" art both on hover and for the selected button.
+            if sel == idx || hovered == Some(i) {
+                let pr = part_rect(*bx);
+                let name = format!("{ov}_h");
+                if let Some(path) = acui::device_view_file("6770", &name) {
+                    // CSS: background-size auto -> natural size, anchored at the box's top-left
+                    let nat = crate::icons::svg_size(&path).map_or(pr.size() / k, |(w, h)| Vec2::new(w, h));
+                    let ctx = ui.ctx().clone();
+                    if let Some((t, _)) = self.assets.svg_file(&ctx, &path, nat.x.max(nat.y)) {
+                        paint_tex(ui.painter(), t, Rect::from_min_size(pr.min, nat * k), Color32::WHITE);
+                    }
                 }
             }
         }
@@ -462,13 +1008,7 @@ impl GearHubApp {
         // right panel
         let panel = Rect::from_min_max(base + Vec2::new(792.0, 65.0), Pos2::new(area.right(), base.y + 483.0));
         hatched_panel(ui.painter(), panel);
-        let selected_name: Option<&str> = if sel != none && sel / 10 == view {
-            let rest = sel % 10;
-            let list = if rest / 3 == 0 { &left } else { &right };
-            list.get(rest % 3).map(|x| x.0)
-        } else {
-            None
-        };
+        let selected_name: Option<&str> = parts.iter().find(|p| view * 10 + p.2 * 3 + p.3 == sel).map(|p| p.0);
         match selected_name {
             None => {
                 let g = ui.painter().layout("Ayarlarını düzenlemek için bir fare düğmesi seçin.".into(), f_reg(15.0), acui::TEXT, panel.width() - 60.0);
@@ -511,104 +1051,10 @@ impl GearHubApp {
         }
     }
 
-    fn mouse_perf(&mut self, ui: &mut egui::Ui, d: Dev) {
-        stripe_title(ui, "DPI");
-        let stage = self.dsel(d, "dpi_stage", 1);
-        ui.horizontal(|ui| {
-            for (i, v) in ["400", "800", "1600", "3200"].iter().enumerate() {
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(150.0, 64.0), Sense::click());
-                cut_rect(ui.painter(), r, 10.0, if stage == i { Color32::from_rgb(0x2A, 0x12, 0x14) } else { acui::CARD }, Stroke::new(1.0, if stage == i { acui::ROG_RED } else { acui::DIVIDER }));
-                ui.painter().text(r.center() - Vec2::new(0.0, 10.0), Align2::CENTER_CENTER, format!("DPI {}", i + 1), f_reg(12.0), acui::TEXT2);
-                ui.painter().text(r.center() + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, *v, f_semi(16.0), acui::TEXT);
-                if resp.clicked() {
-                    self.dset(d, "dpi_stage", i);
-                }
-                ui.add_space(10.0);
-            }
-        });
-        ui.add_space(14.0);
-        let mut poll = self.dsel(d, "poll", 3);
-        card_row(ui, "Yoklama Hızı", Some("Farenin konumunu bilgisayara ne sıklıkta bildirdiği."), |ui| {
-            if let Some(i) = ac_combo(ui, "poll", 200.0, &["125 Hz", "250 Hz", "500 Hz", "1000 Hz"], poll, true) {
-                poll = i;
-            }
-        });
-        self.dset(d, "poll", poll);
-        let mut snap = self.dflag(d, "snap", false);
-        card_row(ui, "Açı Ayarlama (Angle Snapping)", Some("Fare hareketini düz çizgilere sabitler."), |ui| {
-            ac_toggle(ui, &mut snap, true);
-        });
-        self.dset_flag(d, "snap", snap);
-        self.preview_note(ui);
-    }
 
-    fn hs_sound(&mut self, ui: &mut egui::Ui, d: Dev) {
-        stripe_title(ui, "Ses Optimizasyonu");
-        ui.horizontal_top(|ui| {
-            let (r, _) = ui.allocate_exact_size(Vec2::new(280.0, 360.0), Sense::hover());
-            let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r));
-            self.photo(&mut c, "hs_line|delta", r.size());
-            ui.add_space(30.0);
-            ui.vertical(|ui| {
-                let mut pre = self.dsel(d, "preset", 3);
-                ui.horizontal(|ui| {
-                    if let Some(i) = ac_combo(ui, "hs_preset", 594.0, &["İletişim", "Düz", "FPS", "Oyun", "Film", "Müzik", "Yarış", "RPG", "Özelleştir"], pre, true) {
-                        pre = i;
-                    }
-                    ui.add_space(20.0);
-                    ac_button(ui, "Sıfırla", false);
-                });
-                self.dset(d, "preset", pre);
-                ui.add_space(20.0);
-                let mut st = self.dsel(d, "eq_sub", 0);
-                underline_tabs(ui, &["Ekolayzer", "Optimize edildi", "Evrim Geliştir"], &mut st);
-                self.dset(d, "eq_sub", st);
-                egui::Frame::new().stroke(Stroke::new(1.0, acui::BORDER)).inner_margin(Margin::same(18)).show(ui, |ui| {
-                    ui.set_width(724.0);
-                    ui.horizontal(|ui| {
-                        ac_combo(ui, "eq_def", 580.0, &["Varsayılan"], 0, false);
-                        ui.add_space(20.0);
-                        let mut on = false;
-                        ac_toggle(ui, &mut on, false);
-                    });
-                    ui.add_space(14.0);
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(724.0, 230.0), Sense::hover());
-                    let p = ui.painter();
-                    for (i, g) in ["Düşük", "Orta", "Yüksek"].iter().enumerate() {
-                        p.text(Pos2::new(r.left() + 120.0 + i as f32 * 240.0, r.top() + 8.0), Align2::CENTER_CENTER, *g, f_reg(13.0), acui::TEXT2);
-                    }
-                    for (i, f) in ["125", "250", "500", "1K", "2K", "4K", "8K", "16K"].iter().enumerate() {
-                        let x = r.left() + 45.0 + i as f32 * 90.0;
-                        let (y0, y1) = (r.top() + 34.0, r.top() + 204.0);
-                        p.line_segment([Pos2::new(x, y0), Pos2::new(x, y1)], Stroke::new(2.0, acui::TRACK));
-                        p.rect_filled(Rect::from_center_size(Pos2::new(x, (y0 + y1) / 2.0), Vec2::new(16.0, 10.0)), 0.0, acui::DISABLED);
-                        p.text(Pos2::new(x, r.bottom() - 6.0), Align2::CENTER_CENTER, *f, f_reg(12.0), acui::TEXT2);
-                    }
-                });
-            });
-        });
-        self.preview_note(ui);
-    }
 
-    fn hs_mic(&mut self, ui: &mut egui::Ui, d: Dev) {
-        for (k, t, desc) in [("ng", "Gürültü Geçidi", "Net oyun içi iletişim için gürültüleri filtreleme"), ("pv", "Mükemmel Ses", "Net iletişim sağlamak için vokal sesi artırma")] {
-            let kk: &'static str = if k == "ng" { "mic_ng" } else { "mic_pv" };
-            let mut on = self.dflag(d, kk, false);
-            card_row(ui, t, Some(desc), |ui| {
-                ac_toggle(ui, &mut on, true);
-            });
-            self.dset_flag(d, kk, on);
-        }
-        let mut open = self.flag("hs_aec", false);
-        expander_row(ui, "Yankı Engelleme ve Gürültü Azaltma", None, &mut open);
-        self.flags.insert("hs_aec", open);
-        self.preview_note(ui);
-    }
-
-    fn hs_settings(&mut self, ui: &mut egui::Ui, d: Dev) {
-        let mut sub = self.dsel(d, "set_sub", 0);
-        segmented(ui, &["Ses Düzeyi", "Gelişmiş", "Kısayol Tuşu Talimatı"], &mut sub);
-        self.dset(d, "set_sub", sub);
+    fn hs_settings_other(&mut self, ui: &mut egui::Ui, d: Dev, sub: usize) {
+        let _ = d;
         match sub {
             0 => {
                 stripe_title(ui, "Oynat");
@@ -719,42 +1165,115 @@ impl GearHubApp {
         label(ui, "S.M.A.R.T ayrıntıları için yönetici izni gerekir; bu bölüm sonraki sürümde eklenecek.", f_reg(12.0), acui::DESC);
     }
 
+    /// "Alıcı" tab of the ROG OMNI RECEIVER, laid out like AC (teal device style).
+    /// Pairing actions stay disabled in GearHub (they can drop a device off the receiver).
     fn omni(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
-        label(ui, "Eşleştirilmiş Cihaz", f_bold(16.0), acui::TEXT);
-        label(ui, "Bu alıcıya bağlı kablosuz cihazlar.", f_reg(13.0), acui::TEXT2);
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            for (i, (kind, name)) in [("Klavye", Some("ROG AZOTH")), ("", None)].iter().enumerate() {
-                let (r, _) = ui.allocate_exact_size(Vec2::new(248.0, 125.0), Sense::hover());
-                let p = ui.painter();
-                let st = Stroke::new(1.0, Color32::from_rgb(0x66, 0x66, 0x66));
-                for (a, b) in [(r.left_top(), Vec2::new(14.0, 0.0)), (r.left_top(), Vec2::new(0.0, 14.0)), (r.right_bottom(), Vec2::new(-14.0, 0.0)), (r.right_bottom(), Vec2::new(0.0, -14.0))] {
-                    p.line_segment([a, a + b], st);
-                }
-                match name {
-                    Some(n) => {
-                        if let Some(t) = self.assets.svg(ui.ctx(), "02_Device icon", "ac_device_keyboard", 40.0) {
-                            paint_tex(ui.painter(), t, Rect::from_center_size(Pos2::new(r.left() + 44.0, r.center().y), Vec2::splat(40.0)), acui::TEXT);
-                        }
-                        let p = ui.painter();
-                        p.text(Pos2::new(r.left() + 82.0, r.center().y - 12.0), Align2::LEFT_CENTER, *kind, f_reg(13.0), acui::TEXT2);
-                        p.text(Pos2::new(r.left() + 82.0, r.center().y + 12.0), Align2::LEFT_CENTER, *n, f_semi(14.0), acui::TEXT);
-                        let live = s.keyboard.map_or(false, |b| b.live);
-                        p.circle_filled(Pos2::new(r.right() - 20.0, r.top() + 20.0), 4.0, if live { Color32::from_rgb(0x4C, 0xC8, 0x78) } else { acui::DISABLED });
-                    }
-                    None => {
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, "Aygıt Yok", f_reg(14.0), acui::TEXT2);
-                    }
-                }
-                let _ = i;
-                ui.add_space(16.0);
+        let w = ui.available_width();
+        let (area, _) = ui.allocate_exact_size(Vec2::new(w, 640.0), Sense::hover());
+        let p = ui.painter().clone();
+        let x0 = area.left() + 143.0;
+        p.text(Pos2::new(x0, area.top() + 14.0), Align2::LEFT_CENTER, "Eşleştirilmiş Cihaz", f_semi(15.0), acui::TEXT);
+        // white + red paragraph (AC strings)
+        let red = Color32::from_rgb(0xFF, 0x1F, 0x5A);
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = (area.right() - x0 - 40.0).min(940.0);
+        job.append("Cihaz eşleştirildiğini gösteriyor ancak kullanılamıyorsa, lütfen etkinleştirildiğinden ve RF 2.4GHz moduna geçirildiğinden emin olun. ", 0.0, egui::TextFormat { font_id: f_reg(15.0), color: acui::TEXT, line_height: Some(22.0), ..Default::default() });
+        job.append("Cihaz hala kullanılamıyorsa, \"Sıfırlama ve Eşleştirme\" seçeneğine tıklamanızı ve ROG Omni Alıcı ile yeniden eşleştirmek için talimatları izlemenizi öneririz.", 0.0, egui::TextFormat { font_id: f_reg(15.0), color: red, line_height: Some(22.0), ..Default::default() });
+        let g = ui.fonts_mut(|f| f.layout_job(job));
+        p.galley(Pos2::new(x0, area.top() + 34.0), g, acui::TEXT);
+
+        // paired slots
+        let corner = |p: &egui::Painter, r: Rect| {
+            let st = Stroke::new(1.0, Color32::from_rgb(0x8A, 0x8A, 0x8A));
+            p.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_rgb(0x55, 0x55, 0x55)), egui::StrokeKind::Inside);
+            for (a, dx) in [(r.left_bottom(), 1.0f32), (r.right_bottom(), -1.0)] {
+                p.line_segment([a, a + Vec2::new(6.0 * dx, 0.0)], Stroke::new(2.0, Color32::WHITE));
+                p.line_segment([a, a + Vec2::new(0.0, -6.0)], Stroke::new(2.0, Color32::WHITE));
             }
-        });
-        ui.add_space(14.0);
-        ac_button(ui, "Sıfırlama ve Eşleştirme", false);
-        ui.add_space(6.0);
-        label(ui, "Eşleştirme işlemleri güvenlik nedeniyle GearHub'da kapalıdır.", f_reg(12.0), acui::DESC);
+            let _ = st;
+        };
+        let s1 = Rect::from_min_size(Pos2::new(area.left() + 315.0, area.top() + 146.0), Vec2::new(248.0, 125.0));
+        let s2 = Rect::from_min_size(Pos2::new(area.left() + 643.0, area.top() + 146.0), Vec2::new(248.0, 125.0));
+        p.rect_filled(s1, 0.0, Color32::from_black_alpha(160));
+        p.rect_filled(s2, 0.0, Color32::from_black_alpha(160));
+        corner(&p, s1);
+        corner(&p, s2);
+        // keyboard icon sitting on the top edge
+        let ic = Rect::from_center_size(Pos2::new(s1.center().x, s1.top()), Vec2::new(46.0, 30.0));
+        p.rect_filled(ic, 0.0, Color32::BLACK);
+        match self.view_svg(ui, "6770", "btn_virtual kb_n", 40.0) {
+            Some((t, sz)) => paint_fit(&p, t, sz, ic.shrink(2.0), Color32::WHITE),
+            None => {
+                if let Some(t) = self.assets.svg(ui.ctx(), "02_Device icon", "ac_device_keyboard", 36.0) {
+                    paint_tex(&p, t, ic.shrink(2.0), Color32::WHITE);
+                }
+            }
+        }
+        // delete (x)
+        let dc = Pos2::new(s1.right() - 16.0, s1.top() + 17.0);
+        let dresp = ui.interact(Rect::from_center_size(dc, Vec2::splat(22.0)), ui.scope_id().with("omni_del"), Sense::click());
+        match self.view_svg(ui, "6770", if dresp.hovered() { "delete_h" } else { "delete_n" }, 22.0) {
+            Some((t, sz)) => paint_fit(&p, t, sz, Rect::from_center_size(dc, Vec2::splat(22.0)), Color32::WHITE),
+            None => {
+                p.circle_stroke(dc, 9.0, Stroke::new(1.2, acui::TEXT));
+                p.text(dc, Align2::CENTER_CENTER, "×", f_reg(14.0), acui::TEXT);
+            }
+        }
+        dresp.on_hover_text("Eşleştirmeyi kaldırma GearHub'da güvenlik nedeniyle kapalı.");
+        let live = s.keyboard.is_some_and(|b| b.live);
+        p.text(Pos2::new(s1.center().x, s1.center().y - 2.0), Align2::CENTER_CENTER, "Klavye", f_reg(16.0), acui::TEXT);
+        p.text(Pos2::new(s1.center().x, s1.center().y + 22.0), Align2::CENTER_CENTER, "ROG AZOTH", f_reg(12.0), if live { acui::TEXT2 } else { Color32::from_rgb(0x77, 0x77, 0x77) });
+        p.text(s2.center(), Align2::CENTER_CENTER, "Aygıt Yok", f_reg(16.0), acui::TEXT);
+        // upgrade note with link
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = 262.0;
+        let small = |c: Color32, u: bool| egui::TextFormat { font_id: f_reg(12.0), color: c, underline: if u { Stroke::new(1.0, c) } else { Stroke::NONE }, ..Default::default() };
+        job.append("Alıcınız bir ROG Omni alıcı değilse, yükseltmek için ", 0.0, small(acui::TEXT, false));
+        job.append("buraya tıklayın", 0.0, small(Color32::from_rgb(0x3D, 0x8B, 0xFF), true));
+        job.append(" tuşunu kullanın.", 0.0, small(acui::TEXT, false));
+        let g = ui.fonts_mut(|f| f.layout_job(job));
+        p.galley(Pos2::new(s1.left(), s1.bottom() + 8.0), g, acui::TEXT);
+        // Sıfırlama ve Eşleştirme (dark AC button with notch)
+        let br = Rect::from_min_size(Pos2::new(s1.left() + 38.0, s1.bottom() + 62.0), Vec2::new(172.0, 32.0));
+        let bresp = ui.interact(br, ui.scope_id().with("omni_reset"), Sense::click());
+        let mut mesh = Mesh::default();
+        let (top, bot) = (Color32::from_rgb(0x4A, 0x4A, 0x4A), Color32::from_rgb(0x14, 0x14, 0x14));
+        mesh.colored_vertex(br.left_top(), top);
+        mesh.colored_vertex(br.right_top(), top);
+        mesh.colored_vertex(br.right_bottom(), bot);
+        mesh.colored_vertex(br.left_bottom(), bot);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        p.add(Shape::mesh(mesh));
+        p.rect_stroke(br, 0.0, Stroke::new(1.0, if bresp.hovered() { Color32::WHITE } else { Color32::from_rgb(0x99, 0x99, 0x99) }), egui::StrokeKind::Inside);
+        p.add(Shape::convex_polygon(vec![br.right_top() + Vec2::new(-8.0, 0.0), br.right_top(), br.right_top() + Vec2::new(0.0, 8.0)], Color32::WHITE, Stroke::NONE));
+        p.text(br.center(), Align2::CENTER_CENTER, "Sıfırlama ve Eşleştirme", f_reg(14.0), acui::TEXT);
+        bresp.on_hover_text("Eşleştirme işlemleri GearHub'da güvenlik nedeniyle kapalı.");
+        // divider
+        let dy = area.top() + 398.0;
+        acui::gradient_line(&p, Pos2::new(x0, dy), Pos2::new(area.center().x, dy), 2.0, Color32::from_rgb(0x20, 0x20, 0x20), Color32::from_rgb(0x9A, 0x9A, 0x9A));
+        acui::gradient_line(&p, Pos2::new(area.center().x, dy), Pos2::new(area.right() - 100.0, dy), 2.0, Color32::from_rgb(0x9A, 0x9A, 0x9A), Color32::from_rgb(0x20, 0x20, 0x20));
+        p.text(Pos2::new(x0, dy + 44.0), Align2::LEFT_CENTER, "Eşleştirme Cihazı Ekle", f_semi(15.0), acui::TEXT);
+        // add tiles
+        for (i, (name, icon, enabled)) in [("fare", "mouse_w", true), ("Klavye", "btn_virtual kb_n", false)].iter().enumerate() {
+            let r = Rect::from_min_size(Pos2::new(area.left() + 480.0 + i as f32 * 148.0, dy + 88.0), Vec2::splat(100.0));
+            let resp = ui.interact(r, ui.scope_id().with(("omni_add", i)), Sense::click());
+            let col = if *enabled { Color32::WHITE } else { Color32::from_rgb(0x6A, 0x6A, 0x6A) };
+            p.rect_filled(r, 0.0, Color32::from_black_alpha(170));
+            p.rect_stroke(r, 0.0, Stroke::new(1.0, if *enabled && resp.hovered() { acui::DEVICE_TEAL } else { col }), egui::StrokeKind::Inside);
+            let ir = Rect::from_center_size(Pos2::new(r.center().x, r.top() + 38.0), Vec2::new(44.0, 44.0));
+            if let Some((t, sz)) = self.view_svg(ui, "6770", icon, 44.0) {
+                paint_fit(&p, t, sz, ir, col);
+            }
+            p.text(Pos2::new(r.center().x, r.bottom() - 18.0), Align2::CENTER_CENTER, *name, f_semi(12.0), col);
+            let pc = Pos2::new(r.center().x, r.bottom());
+            p.circle_filled(pc, 9.0, col);
+            p.line_segment([pc + Vec2::new(-5.0, 0.0), pc + Vec2::new(5.0, 0.0)], Stroke::new(2.0, Color32::BLACK));
+            p.line_segment([pc + Vec2::new(0.0, -5.0), pc + Vec2::new(0.0, 5.0)], Stroke::new(2.0, Color32::BLACK));
+            resp.on_hover_text("Eşleştirme işlemleri GearHub'da güvenlik nedeniyle kapalı.");
+        }
     }
+
 }
 
 fn gear_link(ui: &mut egui::Ui) {
@@ -814,4 +1333,10 @@ fn draw_keyboard_75(p: &egui::Painter, r: Rect) {
             x += u * w;
         }
     }
+}
+
+fn chevron_down(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::hover());
+    let c = r.center();
+    ui.painter().add(Shape::line(vec![c + Vec2::new(-8.0, -4.0), c + Vec2::new(0.0, 4.0), c + Vec2::new(8.0, -4.0)], Stroke::new(1.3, acui::TEXT)));
 }

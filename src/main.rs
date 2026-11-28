@@ -105,7 +105,7 @@ fn main() {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("GearHub")
-            .with_inner_size([1552.0, 866.0])
+            .with_inner_size([1552.0, 800.0])
             .with_min_inner_size([980.0, 640.0])
             .with_visible(start_visible)
             .with_icon(icon),

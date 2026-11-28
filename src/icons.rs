@@ -56,3 +56,11 @@ pub fn rasterize(path: &std::path::Path, px: u32) -> Option<ColorImage> {
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pix.as_mut());
     Some(ColorImage::from_rgba_premultiplied([w as usize, h as usize], pix.data()))
 }
+
+/// Natural (CSS) size of an SVG from its width/height/viewBox.
+pub fn svg_size(path: &std::path::Path) -> Option<(f32, f32)> {
+    use resvg::usvg;
+    let data = std::fs::read(path).ok()?;
+    let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).ok()?;
+    Some((tree.size().width(), tree.size().height()))
+}
