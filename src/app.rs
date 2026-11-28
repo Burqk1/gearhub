@@ -101,6 +101,8 @@ pub struct GearHubApp {
     game_rx: Option<Receiver<crate::games::Art>>,
     game_art: HashMap<String, TextureHandle>,
     titlebar_done: bool,
+    /// a mouse settings read was requested for the current visit of the mouse page
+    mouse_req: bool,
 }
 
 #[path = "acpages.rs"]
@@ -549,6 +551,7 @@ impl GearHubApp {
             game_rx: None,
             game_art: HashMap::new(),
             titlebar_done: false,
+            mouse_req: false,
         }
     }
 

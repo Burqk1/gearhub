@@ -116,12 +116,16 @@ impl GearHubApp {
                 }
             }
             Dev::Mouse => {
+                if !self.mouse_req {
+                    self.mouse_req = true;
+                    let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::Read));
+                }
                 self.mouse_header(ui);
                 tab_strip_accent(ui, &["Düğmeler", "Performans", "Aydınlatma", "Ölçümleme", "Güç", "Aygıt Yazılımı Güncellemesi"], &mut tab, false, acui::DEVICE_TEAL);
                 match tab {
                     0 => self.mouse_buttons(ui),
-                    1 => self.mouse_perf(ui, d),
-                    2 => self.lighting(ui, d, MOUSE_FX, true),
+                    1 => self.mouse_perf(ui, d, s),
+                    2 => self.mouse_lighting(ui, s),
                     3 => self.mouse_calib(ui, d),
                     4 => self.mouse_power(ui, d, s.mouse.as_ref()),
                     _ => firmware_tab(ui),
@@ -252,11 +256,13 @@ impl GearHubApp {
                 ui.add_space(8.0);
                 label(ui, "\u{E712}", f_icon(16.0), acui::TEXT);
                 ui.add_space(8.0);
-                let mut pf = self.dsel(Dev::Mouse, "profile", 0);
-                if let Some(i) = ac_combo(ui, "mouse_profile", 300.0, &["Profile 1", "Profile 2", "Profile 3", "Profile 4", "Profile 5"], pf, true) {
-                    pf = i;
+                let live = self.shared.snap.lock().unwrap().mouse_cfg.as_ref().map(|m| m.profile as usize);
+                let pf = live.unwrap_or(0);
+                if let Some(i) = ac_combo(ui, "mouse_profile", 300.0, &["Profile 1", "Profile 2", "Profile 3", "Profile 4", "Profile 5"], pf, live.is_some()) {
+                    if i != pf {
+                        let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::Profile(i as u8)));
+                    }
                 }
-                self.dset(Dev::Mouse, "profile", pf);
             });
         });
         ui.add_space(10.0);
@@ -446,16 +452,27 @@ impl GearHubApp {
 
     // ---------------------------------------------------------------- mouse (teal web-view style)
 
-    fn mouse_perf(&mut self, ui: &mut egui::Ui, d: Dev) {
+    /// Performans tab. Values come from the mouse (`12 xx` reads) and every
+    /// control writes through the worker (setters verified on hardware).
+    fn mouse_perf(&mut self, ui: &mut egui::Ui, d: Dev, s: &Snapshot) {
+        use crate::worker::MouseOp;
         self.top_buttons(ui, d, &["Sıfırla"]);
+        if !s.mouse_err.is_empty() {
+            ui.label(RichText::new(&s.mouse_err).font(f_semi(13.0)).color(Color32::from_rgb(0xFF, 0x1F, 0x5A)));
+        }
+        let live = s.mouse_cfg.clone();
         let w = ui.available_width();
         let (area, _) = ui.allocate_exact_size(Vec2::new(w, 330.0), Sense::hover());
         let p = ui.painter().clone();
         p.text(area.min + Vec2::new(0.0, 10.0), Align2::LEFT_CENTER, "Hassaslık", f_semi(15.0), acui::TEXT);
-        let stage = self.dsel(d, "dpi_stage", 2);
-        let defaults = [400usize, 800, 1600, 3200];
-        let dots = [Color32::RED, Color32::from_rgb(0xB0, 0x20, 0xE0), Color32::from_rgb(0x30, 0x60, 0xFF), Color32::from_rgb(0x30, 0xE0, 0x30)];
-        let keys: [&'static str; 4] = ["dpi0", "dpi1", "dpi2", "dpi3"];
+        let defaults = [400u32, 800, 1600, 3200];
+        let dpis = live.as_ref().map_or(defaults, |m| m.dpi);
+        let stage = live.as_ref().map_or(2, |m| (m.dpi_stage.clamp(1, 4) - 1) as usize);
+        let dots = live.as_ref().map_or(
+            [Color32::RED, Color32::from_rgb(0xB0, 0x20, 0xE0), Color32::from_rgb(0x30, 0x60, 0xFF), Color32::from_rgb(0x30, 0xE0, 0x30)],
+            |m| m.dpi_colors.map(|c| Color32::from_rgb(c.r, c.g, c.b)),
+        );
+        let mut send: Option<MouseOp> = None;
         for i in 0..4 {
             let x = area.left() + 12.0 + i as f32 * 93.0;
             let sel = stage == i;
@@ -464,19 +481,19 @@ impl GearHubApp {
             let r = Rect::from_min_size(Pos2::new(x, area.top() + 52.0), Vec2::new(64.0, 78.0));
             let resp = ui.interact(r, ui.scope_id().with(("dpicard", i)), Sense::click());
             p.rect_filled(r, 0.0, Color32::from_rgb(0x0C, 0x0C, 0x0C));
-            p.rect_stroke(r, 0.0, Stroke::new(1.0, if sel { red } else { Color32::from_rgb(0x99, 0x99, 0x99) }), egui::StrokeKind::Inside);
+            p.rect_stroke(r, 0.0, Stroke::new(1.0, if sel { red } else if resp.hovered() { Color32::WHITE } else { Color32::from_rgb(0x99, 0x99, 0x99) }), egui::StrokeKind::Inside);
             if sel {
                 p.circle_stroke(Pos2::new(r.center().x, r.top() + 17.0), 7.5, Stroke::new(1.3, Color32::WHITE));
             }
             p.circle_filled(Pos2::new(r.center().x, r.top() + 17.0), 6.0, dots[i]);
-            let v = self.dsel(d, keys[i], defaults[i]);
-            p.text(Pos2::new(r.center().x, r.top() + 44.0), Align2::CENTER_CENTER, v.to_string(), f_reg(15.0), acui::TEXT);
-            if resp.clicked() {
-                self.dset(d, "dpi_stage", i);
+            p.text(Pos2::new(r.center().x, r.top() + 44.0), Align2::CENTER_CENTER, dpis[i].to_string(), f_reg(15.0), acui::TEXT);
+            if resp.clicked() && !sel {
+                send = Some(MouseOp::Stage(i as u8 + 1));
             }
         }
-        // DPI value + slider
-        let cur = self.dsel(d, keys[stage], defaults[stage]);
+        // DPI value + slider (writes when released)
+        let drag_key = "Mouse:dpi_drag";
+        let cur = self.sel.get(drag_key).map_or(dpis[stage], |v| *v as u32);
         let sx = area.left() + 410.0;
         p.text(Pos2::new(sx, area.top() + 72.0), Align2::LEFT_CENTER, "DPI", f_semi(15.0), acui::TEXT);
         let vb = Rect::from_min_size(Pos2::new(sx + 34.0, area.top() + 60.0), Vec2::new(76.0, 24.0));
@@ -494,33 +511,41 @@ impl GearHubApp {
         p.add(Shape::convex_polygon(vec![Pos2::new(tx - 5.0, ty - 2.0), Pos2::new(tx, ty - 7.0), Pos2::new(tx + 5.0, ty - 2.0), Pos2::new(tx + 5.0, ty + 8.0), Pos2::new(tx - 5.0, ty + 8.0)], Color32::from_rgb(0xDD, 0xDD, 0xDD), Stroke::NONE));
         let sr = Rect::from_min_max(Pos2::new(s0, ty - 12.0), Pos2::new(s1, ty + 12.0));
         let sresp = ui.interact(sr, ui.scope_id().with("dpislider"), Sense::click_and_drag());
-        if sresp.dragged() || sresp.clicked() {
+        if sresp.dragged() || sresp.clicked() || sresp.drag_stopped() {
             if let Some(pos) = sresp.interact_pointer_pos() {
                 let f = ((pos.x - s0) / (s1 - s0)).clamp(0.0, 1.0);
-                let v = ((100.0 + f * 35900.0) / 50.0).round() as usize * 50;
-                self.dset(d, keys[stage], v.clamp(100, 36000));
+                let v = (((100.0 + f * 35900.0) / 50.0).round() as u32 * 50).clamp(100, 36000);
+                self.sel.insert(drag_key, v as usize);
+            }
+        }
+        if sresp.drag_stopped() || sresp.clicked() {
+            if let Some(v) = self.sel.remove(drag_key) {
+                if v as u32 != dpis[stage] {
+                    send = Some(MouseOp::Dpi(stage as u8 + 1, v as u32));
+                }
             }
         }
         let mut notif = self.dflag(d, "dpi_notif", true);
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(area.min + Vec2::new(12.0, 142.0), Vec2::new(400.0, 28.0))));
         ac_check(&mut c, "DPI değişiklik bildirimini göster", &mut notif, true);
         self.dset_flag(d, "dpi_notif", notif);
-        // second row: polling / angle snapping / angle tuning
+        // polling / angle snapping / angle tuning
         let cw = w / 3.0;
         let y2 = area.top() + 196.0;
         p.text(Pos2::new(area.left(), y2), Align2::LEFT_CENTER, "Sorgulama hızı", f_semi(15.0), acui::TEXT);
-        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(area.left(), y2 + 20.0), Vec2::new(cw - 60.0, 80.0))));
-        let poll = self.dsel(d, "poll", 3);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(area.left(), y2 + 20.0), Vec2::new(cw - 60.0, 90.0))));
+        let hz_list = [125u16, 250, 500, 1000];
+        let poll = live.as_ref().and_then(|m| hz_list.iter().position(|h| *h == m.polling_hz)).unwrap_or(3);
         if let Some(i) = dot_slider(&mut c, "poll", &["125", "250", "500", "1000"], poll, cw - 60.0, Some("Hz"), false) {
-            self.dset(d, "poll", i);
+            send = Some(MouseOp::Polling(hz_list[i]));
         }
         let ax = area.left() + cw;
         p.text(Pos2::new(ax, y2), Align2::LEFT_CENTER, "Açı Kapama", f_semi(15.0), acui::TEXT);
-        let mut snap = self.dflag(d, "snap", false);
+        let mut snap = live.as_ref().is_some_and(|m| m.angle_snap);
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(ax + 126.0, y2 - 11.0), Vec2::new(60.0, 24.0))));
-        ac_toggle(&mut c, &mut snap, true);
-        self.dset_flag(d, "snap", snap);
-        // zigzag illustration
+        if ac_toggle(&mut c, &mut snap, live.is_some()) {
+            send = Some(MouseOp::AngleSnap(snap));
+        }
         let zy = y2 + 72.0;
         let z0 = ax + 90.0;
         let pts: Vec<Pos2> = [(0.0, 0.0), (40.0, -4.0), (70.0, 4.0), (100.0, -12.0), (130.0, 10.0), (170.0, -8.0)].iter().map(|(x, y)| Pos2::new(z0 + x, zy + if snap { 0.0 } else { *y })).collect();
@@ -530,15 +555,24 @@ impl GearHubApp {
         p.text(Pos2::new(z0 + 186.0, zy - 2.0), Align2::LEFT_CENTER, "➤", f_reg(14.0), Color32::from_rgb(0xFF, 0x2A, 0x5A));
         let bx = area.left() + 2.0 * cw;
         p.text(Pos2::new(bx, y2), Align2::LEFT_CENTER, "Açı ayarlama", f_semi(15.0), acui::TEXT);
-        if let Some((t, s)) = self.view_svg(ui, "6770", "angle", 18.0) {
-            paint_fit(ui.painter(), t, s, Rect::from_center_size(Pos2::new(area.right() - 24.0, y2 + 34.0), Vec2::splat(18.0)), Color32::WHITE);
+        if let Some((t, sz)) = self.view_svg(ui, "6770", "angle", 18.0) {
+            paint_fit(ui.painter(), t, sz, Rect::from_center_size(Pos2::new(area.right() - 24.0, y2 + 34.0), Vec2::splat(18.0)), Color32::WHITE);
         }
-        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(bx, y2 + 20.0), Vec2::new(cw - 10.0, 80.0))));
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(bx, y2 + 20.0), Vec2::new(cw - 10.0, 90.0))));
         let ang = self.dsel(d, "angle", 3);
         if let Some(i) = dot_slider(&mut c, "angle", &["-20", "-10", "-5", "0", "5", "10", "20"], ang, cw - 10.0, Some(" "), false) {
             self.dset(d, "angle", i);
         }
-        self.preview_note(ui);
+        if let Some(op) = send {
+            let _ = self.cmd.send(Cmd::Mouse(op));
+        }
+        ui.add_space(6.0);
+        let note = if live.is_some() {
+            "DPI, kademe, sorgulama hızı ve açı kapama fareye anında uygulanır. Açı ayarlama henüz önizleme."
+        } else {
+            "Fare ayarları okunuyor..."
+        };
+        ui.label(RichText::new(note).font(f_reg(12.0)).color(acui::DESC));
     }
 
     fn mouse_calib(&mut self, ui: &mut egui::Ui, d: Dev) {
@@ -918,7 +952,52 @@ impl GearHubApp {
         self.dset_flag(d, "light_on", on);
         ui.add_space(14.0);
         self.fx_with_panel(ui, d, fx, on, color_opts);
-        self.preview_note(ui);
+        if d != Dev::Mouse {
+            self.preview_note(ui);
+        }
+    }
+
+    /// Mouse lighting: same AC layout, but changes are written to all three
+    /// zones (logo, wheel, underglow) - `51 28 <zone>` verified on hardware.
+    fn mouse_lighting(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
+        use crate::control::{mouse::Lighting, Rgb};
+        let d = Dev::Mouse;
+        // MOUSE_FX order -> firmware mode (255 = Aura Sync, not sent)
+        const MODES: [u8; 7] = [0, 1, 2, 3, 4, 6, 255];
+        const COLS: [(u8, u8, u8); 7] = [(255, 0, 255), (0, 0, 255), (0, 255, 255), (0, 255, 0), (255, 255, 0), (255, 128, 0), (255, 0, 0)];
+        if !s.mouse_err.is_empty() {
+            ui.label(RichText::new(&s.mouse_err).font(f_semi(13.0)).color(Color32::from_rgb(0xFF, 0x1F, 0x5A)));
+        }
+        // first visit: show what the mouse actually uses
+        if let Some(l) = s.mouse_cfg.as_ref().and_then(|m| m.lighting[0]) {
+            let k = self.dkey(d, "fx");
+            if !self.sel.contains_key(k) {
+                self.dset(d, "fx", MODES.iter().position(|m| *m == l.mode).unwrap_or(0));
+                self.dset(d, "bright", ((l.brightness as usize + 12) / 25).min(4));
+                let col = COLS.iter().position(|c| *c == (l.rgb.r, l.rgb.g, l.rgb.b));
+                if let Some(ci) = col {
+                    self.dset(d, "color", ci);
+                }
+                self.dset_flag(d, "light_on", l.brightness > 0);
+            }
+        }
+        let snap_state = |me: &mut Self| (me.dsel(d, "fx", 0), me.dsel(d, "color", 6), me.dsel(d, "bright", 2), me.dsel(d, "speed", 1), me.dflag(d, "light_on", true));
+        let before = snap_state(self);
+        self.lighting(ui, d, MOUSE_FX, true);
+        let after = snap_state(self);
+        if before != after && s.mouse_cfg.is_some() {
+            let (fx, ci, br, sp, on) = after;
+            let mode = MODES[fx.min(MODES.len() - 1)];
+            if mode != 255 {
+                let (r, g, b) = COLS[ci.min(6)];
+                let speed = [9u8, 7, 5][sp.min(2)];
+                let l = Lighting { mode, brightness: if on { (br.min(4) * 25) as u8 } else { 0 }, rgb: Rgb::new(r, g, b), direction: 0, random: false, speed };
+                for zone in 0..3u8 {
+                    let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::Lighting(zone, l)));
+                }
+            }
+        }
+        ui.label(RichText::new(if s.mouse_cfg.is_some() { "Aydınlatma değişiklikleri fareye anında uygulanır (logo, teker ve alt ışık)." } else { "Fare ayarları okunuyor..." }).font(f_reg(12.0)).color(acui::DESC));
     }
 
     /// "Düğmeler" tab, laid out like AC's GLADIUS III page (device key 6770).

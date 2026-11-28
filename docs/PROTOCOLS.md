@@ -56,3 +56,23 @@ lighting-enable packets only verbatim.
 - Delta II: output reports (HidD_SetOutputReport), ID 0xCC; `12 00 00 00` FW, `12 00 00 01` headset linked, `12 07` power (P5 = %), `12 08` charging, unsolicited `12 09 00 00 <bat%>`.
 - Capability ranges (caps.json): Azoth polling 1000–8000 Hz, debounce 15–50 ms step 5, sleep ids 0–4 (1/2/3/5/10 min, 255 off), 5 profiles; Gladius DPI 100–36000 step 50, polling up to 1000 Hz (8000 with OMNI booster), 3 zones; Delta II EQ 8 bands, sidetone 0–20, LED modes 1–5, brightness 0–100 step 5.
 - AVOID: anything in KbFWUpdate/MsFWUpdate/HsFWUpdate, ArmouryUpdate/LiveUpdate, dongle reset/pair/unpair, WriteMacroFlash.
+
+## Hardware verification log: GLADIUS III setters (2026-11-28)
+
+Each was tested on the real mouse (1A72 dongle, 2.4 GHz) as write → read back → restore. Readback used the matching `12 xx` query.
+
+| Setter | Packet | Result |
+|---|---|---|
+| Polling rate | `51 31 04 00 <0..3>` | 1000→500→1000 Hz read back correctly. The write applies immediately; `50 03` is not needed before the readback. |
+| Angle snapping | `51 31 06 00 <0/1>` | off→on→off OK |
+| DPI stage | `51 31 09 00 <1..4>` | 3→2→3 OK |
+| DPI value | `51 31 <st-1> 00 lo hi R G B` | stage 3 1100→1150→1100 OK. Stage colours were preserved because they are read first. |
+| Lighting (zone 0, static) | `51 28 00 00 ...` | blue→red→blue OK |
+| Profile | `50 02 <0..4>` | profile index 2→1→2 OK. Each profile has its own DPI set (P2: 1600, P3: 1100). |
+| Save | `50 03` | OK while awake |
+
+Every read and write returns `FF AA` while the mouse sleeps, which happens after about 3 min idle. The UI then shows "Fare uykuda".
+
+GearHub (v0.7.2) uses these setters in the mouse Performans/Aydınlatma tabs and the profile dropdown. Every change is followed by `50 03`.
+
+Still unverified (UI preview only): lift-off distance, button remapping, sleep timer, low-battery light warning, debounce. Also unverified: the keyboard and headset setters.

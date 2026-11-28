@@ -3,6 +3,7 @@
 mod aio;
 mod app;
 mod config;
+mod control;
 mod devices;
 mod gpu;
 mod icons;
@@ -45,12 +46,63 @@ fn already_running() -> bool {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |s: &str| args.iter().any(|a| a == s);
-    let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v") || has("batt") || has("navicons") || has("svgpng");
+    let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v") || has("batt") || has("navicons") || has("svgpng") || has("mouse");
 
     if cli {
         unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
         println!("GearHub {}", env!("CARGO_PKG_VERSION"));
-        let r = if has("svgpng") {
+        let r = if has("mouse") {
+            (|| -> Result<()> {
+                let a: Vec<String> = std::env::args().collect();
+                let api = hidapi::HidApi::new()?;
+                let m = control::mouse::Mouse::open(&api)?;
+                match a.get(2).map(String::as_str) {
+                    Some("read") => println!("{:#?}", m.read_settings()?),
+                    Some("poll") => {
+                        let hz: u16 = a.get(3).ok_or_else(|| anyhow::anyhow!("hz gerekli"))?.parse()?;
+                        println!("once: {:?}", m.read_general()?);
+                        println!("yazildi, geri okunan: {} Hz", m.set_polling(hz)?);
+                    }
+                    Some("profile") => {
+                        let pf: u8 = a.get(3).ok_or_else(|| anyhow::anyhow!("profil (0-4) gerekli"))?.parse()?;
+                        println!("once: {:?} dpi {:?}", m.read_profile()?, m.read_dpis()?);
+                        println!("geri okunan profil: {}", m.set_profile(pf)?);
+                        println!("yeni profil dpi: {:?}", m.read_dpis()?);
+                    }
+                    Some("save") => {
+                        m.save()?;
+                        println!("50 03 kaydet: tamam; geri okuma {:?}", m.read_general()?);
+                    }
+                    Some("snap") => {
+                        let on = a.get(3).map(String::as_str) == Some("on");
+                        println!("once: {:?}", m.read_general()?);
+                        println!("geri okunan aci duzeltme: {}", m.set_angle_snap(on)?);
+                    }
+                    Some("stage") => {
+                        let st: u8 = a.get(3).ok_or_else(|| anyhow::anyhow!("kademe gerekli"))?.parse()?;
+                        println!("once: {:?}", m.read_profile()?);
+                        println!("geri okunan kademe: {}", m.set_dpi_stage(st)?);
+                    }
+                    Some("dpi") => {
+                        let st: u8 = a.get(3).ok_or_else(|| anyhow::anyhow!("kademe gerekli"))?.parse()?;
+                        let v: u32 = a.get(4).ok_or_else(|| anyhow::anyhow!("dpi gerekli"))?.parse()?;
+                        println!("once: {:?} renk {:?}", m.read_dpis()?, m.read_dpi_colors()?);
+                        println!("geri okunan: {} DPI", m.set_dpi(st, v)?);
+                        println!("sonra renkler: {:?}", m.read_dpi_colors()?);
+                    }
+                    Some("light") => {
+                        // mouse light <zone> <mode> <bright> <r> <g> <b>
+                        let n = |i: usize| -> Result<u8> { Ok(a.get(i).ok_or_else(|| anyhow::anyhow!("arguman eksik"))?.parse()?) };
+                        let zone = n(3)?;
+                        let l = control::mouse::Lighting::solid(n(4)?, n(5)?, control::Rgb::new(n(6)?, n(7)?, n(8)?));
+                        println!("once: {:?}", m.read_lighting(zone)?);
+                        println!("geri okunan: {:?}", m.set_lighting(zone, &l)?);
+                    }
+                    _ => println!("kullanim: gearhub mouse read | poll <hz> | snap on/off | stage <1-4> | dpi <kademe> <deger> | light <bolge> <mod> <parlaklik> <r> <g> <b>"),
+                }
+                Ok(())
+            })()
+        } else if has("svgpng") {
             let a: Vec<String> = std::env::args().collect();
             match icons::rasterize(std::path::Path::new(&a[2]), 600) {
                 Some(img) => {

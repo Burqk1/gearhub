@@ -18,6 +18,51 @@ pub enum Cmd {
     Refresh,
     /// UI window visible: poll the cooler every 2 s instead of 30 s.
     Fast(bool),
+    /// Mouse write (hardware-verified setters only), followed by a read-back.
+    Mouse(MouseOp),
+}
+
+/// Mouse operations exposed to the UI. Each one was verified on the
+/// GLADIUS III (write -> read back -> restore) before being enabled.
+#[derive(Clone, Debug)]
+pub enum MouseOp {
+    Read,
+    Polling(u16),
+    AngleSnap(bool),
+    Stage(u8),
+    Dpi(u8, u32),
+    Lighting(u8, crate::control::mouse::Lighting),
+    Profile(u8),
+}
+
+fn mouse_op(api: &hidapi::HidApi, op: &MouseOp) -> anyhow::Result<crate::control::mouse::MouseSettings> {
+    let m = crate::control::mouse::Mouse::open(api)?;
+    match op {
+        MouseOp::Read => {}
+        MouseOp::Polling(hz) => {
+            m.set_polling(*hz)?;
+        }
+        MouseOp::AngleSnap(on) => {
+            m.set_angle_snap(*on)?;
+        }
+        MouseOp::Stage(st) => {
+            m.set_dpi_stage(*st)?;
+        }
+        MouseOp::Dpi(st, v) => {
+            m.set_dpi(*st, *v)?;
+        }
+        MouseOp::Lighting(zone, l) => {
+            m.set_lighting(*zone, l)?;
+        }
+        MouseOp::Profile(p) => {
+            m.set_profile(*p)?;
+        }
+    }
+    // Persist like Armoury Crate / G-Helper do after every change (`50 03`, verified).
+    if !matches!(op, MouseOp::Read) {
+        m.save()?;
+    }
+    m.read_settings()
 }
 
 /// Battery reading. `live == false` means the device is asleep / out of range
@@ -118,6 +163,10 @@ pub struct Snapshot {
     /// (seconds since start, GPU °C)
     pub gpu_history: Vec<(f32, f32)>,
     pub sys: crate::sys::SysStats,
+    /// Last settings read from the mouse (None until the mouse page asks).
+    pub mouse_cfg: Option<crate::control::mouse::MouseSettings>,
+    /// Last mouse error ("uykuda" etc.), empty when fine.
+    pub mouse_err: String,
     pub updated: Option<Instant>,
 }
 
@@ -189,6 +238,24 @@ pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
             Ok(Cmd::Fast(f)) => {
                 fast = f;
                 force_battery = f;
+            }
+            Ok(Cmd::Mouse(op)) => {
+                let _ = api.refresh_devices();
+                match mouse_op(&api, &op) {
+                    Ok(ms) => {
+                        snap.mouse_cfg = Some(ms);
+                        snap.mouse_err.clear();
+                    }
+                    Err(e) => {
+                        snap.mouse_err = if crate::control::is_nak(&e) {
+                            "Fare uykuda: uyandırmak için fareyi hareket ettirin.".into()
+                        } else {
+                            format!("{e:#}")
+                        };
+                    }
+                }
+                shared.publish(&snap);
+                continue;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
