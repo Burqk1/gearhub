@@ -1,6 +1,6 @@
 [package]
 name = "gearhub"
-version = "0.8.1"
+version = "0.8.2"
 edition = "2021"
 description = "Lightweight controller for the owner's ASUS ROG peripherals and Corsair H100i Platinum (replaces Armoury Crate / iCUE background services)"
 license = "GPL-3.0-or-later"

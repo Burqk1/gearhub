@@ -1204,7 +1204,9 @@ impl GearHubApp {
             Some((BUTTONS[i].0, live_bind?[i]))
         };
         let live_label = |name: &str| -> String {
-            bind_of(name).and_then(|(_, a)| ACTIONS.iter().find(|x| x.0 == a).map(|x| x.1.to_string())).unwrap_or_else(|| name.to_string())
+            bind_of(name)
+                .and_then(|(_, a)| ACTIONS.iter().chain(crate::control::mouse::MEDIA.iter()).find(|x| x.0 == a).map(|x| x.1.to_string()))
+                .unwrap_or_else(|| name.to_string())
         };
         let part_rect = |b: [f32; 4]| Rect::from_min_size(mbox.min + Vec2::new(b[0], b[1]) * k, Vec2::new(b[2], b[3]) * k);
         let ys = [203.0, 295.0, 387.0];
@@ -1286,11 +1288,28 @@ impl GearHubApp {
                         child.add_space(6.0);
                         child.label(RichText::new("Atama fareye anında uygulanır ve kaydedilir.").font(f_reg(12.0)).color(acui::DESC));
                     }
+                    (3, Some((src, cur_act))) => {
+                        use crate::control::mouse::MEDIA;
+                        let mut names: Vec<&str> = vec!["Bir multimedya işlevi seçin"];
+                        names.extend(MEDIA.iter().map(|m| m.1));
+                        let cur = MEDIA.iter().position(|m| m.0 == cur_act).map_or(0, |i| i + 1);
+                        if let Some(i) = ac_combo(&mut child, "btn_media", panel.width() - 48.0, &names, cur, true) {
+                            if i > 0 && i != cur {
+                                let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::Bind(src, MEDIA[i - 1].0)));
+                            }
+                        }
+                        child.add_space(10.0);
+                        if child.add(egui::Button::new(RichText::new("Varsayılana döndür").font(f_reg(13.0)))).clicked() && cur_act != src {
+                            let _ = self.cmd.send(Cmd::Mouse(crate::worker::MouseOp::Bind(src, src)));
+                        }
+                        child.add_space(6.0);
+                        child.label(RichText::new("Atama fareye anında uygulanır ve kaydedilir.").font(f_reg(12.0)).color(acui::DESC));
+                    }
                     _ => {
                         let cur = opts.iter().position(|o| *o == name).unwrap_or(0);
                         ac_combo(&mut child, "btn_fn", panel.width() - 48.0, opts, cur, false);
                         child.add_space(10.0);
-                        let msg = if live_bind.is_none() { "Fare ayarları okunuyor..." } else { "Bu kategori henüz önizleme; şimdilik yalnızca fare işlevleri atanabiliyor." };
+                        let msg = if live_bind.is_none() { "Fare ayarları okunuyor..." } else { "Bu kategori henüz önizleme; fare ve multimedya işlevleri atanabiliyor." };
                         child.label(RichText::new(msg).font(f_reg(12.0)).color(acui::DESC));
                     }
                 }

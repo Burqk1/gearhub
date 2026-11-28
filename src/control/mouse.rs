@@ -200,6 +200,16 @@ pub const ACTIONS: [(u16, &str); 11] = [
     (0x0000, "Devre dışı"),
 ];
 
+/// Multimedia action codes (G-Helper `MultimediaBindings`) with AC labels.
+pub const MEDIA: [(u16, &str); 6] = [
+    (0x00F0, "Oynat/Duraklat"),
+    (0x00F2, "Sonraki parça"),
+    (0x00F3, "Önceki parça"),
+    (0x00F6, "Ses düzeyi arttır"),
+    (0x00F5, "Ses düzeyi azalt"),
+    (0x00F4, "Sesi Kapat"),
+];
+
 /// `51 21 00 00 <src lo hi> <dst lo hi>`. The left button can never be
 /// remapped (it would leave the user without a primary click).
 pub fn binding_packet(src: u16, dst: u16) -> Result<Vec<u8>> {
@@ -209,7 +219,7 @@ pub fn binding_packet(src: u16, dst: u16) -> Result<Vec<u8>> {
     if !BUTTONS.iter().any(|b| b.0 == src) {
         bail!("kaynak dugme 0x{src:04X} bilinmiyor");
     }
-    if !ACTIONS.iter().any(|a| a.0 == dst) {
+    if !ACTIONS.iter().chain(MEDIA.iter()).any(|a| a.0 == dst) {
         bail!("islev 0x{dst:04X} desteklenmiyor");
     }
     let [sl, sh] = src.to_le_bytes();
