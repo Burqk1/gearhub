@@ -413,7 +413,7 @@ fn main() {
     if !start_visible {
         wait_for_desktop();
     }
-    let icon = egui::IconData { rgba: app::icon_rgba(egui::Color32::from_rgb(70, 150, 255), 64), width: 64, height: 64 };
+    let icon = egui::IconData { rgba: app::logo_rgba(64, None), width: 64, height: 64 };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("GearHub")

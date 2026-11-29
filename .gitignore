@@ -3,3 +3,5 @@ h100i_result.txt
 h100i_sonuc.txt
 # Device photos are read at runtime from the local ASUS cache; never commit them.
 *.png
+# The GearHub logo is ours, not ASUS artwork
+!logo/*.png

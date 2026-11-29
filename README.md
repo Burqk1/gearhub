@@ -1,3 +1,5 @@
+<p align="center"><img src="logo/gearhub-badge.png" width="128" alt="GearHub logo"></p>
+
 # GearHub
 
 GearHub is a single-file Windows app that replaces ASUS Armoury Crate and the Corsair iCUE service. It is written in Rust. It runs quietly in the tray, and when opened it shows a window that closely mimics the Armoury Crate interface. Settings are written straight to the devices over USB HID.

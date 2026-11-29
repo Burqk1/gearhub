@@ -181,24 +181,33 @@ fn battery_note(b: Option<&Battery>) -> &'static str {
     }
 }
 
-pub fn icon_rgba(c: Color32, n: u32) -> Vec<u8> {
-    let mut px = Vec::with_capacity((n * n * 4) as usize);
-    let h = n as f32 / 2.0 - 0.5;
-    for y in 0..n {
-        for x in 0..n {
-            let (dx, dy) = (x as f32 - h, y as f32 - h);
-            let d = (dx * dx + dy * dy).sqrt();
-            let a = ((h - d).clamp(0.0, 1.0) * 255.0) as u8;
-            let inner = d < h * 0.62;
-            let (r, g, b) = if inner { (20, 20, 20) } else { (c.r(), c.g(), c.b()) };
-            px.extend_from_slice(&[r, g, b, a]);
+
+/// The GearHub logo (`logo/gearhub-256.png`, embedded) at `n`x`n` RGBA.
+/// With `tint`, the white gear takes that colour and the blue dots stay.
+pub fn logo_rgba(n: u32, tint: Option<Color32>) -> Vec<u8> {
+    static LOGO: std::sync::OnceLock<image::RgbaImage> = std::sync::OnceLock::new();
+    let src = LOGO.get_or_init(|| {
+        image::load_from_memory(include_bytes!("../logo/gearhub-256.png")).map(|i| i.to_rgba8()).unwrap_or_else(|_| image::RgbaImage::new(256, 256))
+    });
+    let mut img = image::imageops::resize(src, n, n, image::imageops::FilterType::Lanczos3);
+    if let Some(c) = tint {
+        for p in img.pixels_mut() {
+            let [r, g, b, _] = p.0;
+            // near-white, unsaturated pixels belong to the gear body
+            if r.min(g).min(b) > 150 && r.max(g).max(b) - r.min(g).min(b) < 40 {
+                let k = r.min(g).min(b) as f32 / 255.0;
+                p.0[0] = (c.r() as f32 * k) as u8;
+                p.0[1] = (c.g() as f32 * k) as u8;
+                p.0[2] = (c.b() as f32 * k) as u8;
+            }
         }
     }
-    px
+    img.into_raw()
 }
 
+/// Tray icon: the logo, with the gear coloured by the liquid temperature once known.
 fn tray_icon_for(t: Option<f32>) -> Icon {
-    Icon::from_rgba(icon_rgba(temp_color(t), 32), 32, 32).expect("icon")
+    Icon::from_rgba(logo_rgba(32, t.map(|t| temp_color(Some(t)))), 32, 32).expect("icon")
 }
 
 /// eframe does not run `update()` while its window is hidden (Windows sends no
