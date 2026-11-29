@@ -1,135 +1,146 @@
 # GearHub
 
-GearHub, ASUS Armoury Crate ile Corsair iCUE servisinin yerine geçen tek dosyalık bir Windows uygulamasıdır. Rust ile yazıldı. Tepside sessizce çalışır, açıldığında Armoury Crate'in arayüzünü birebir taklit eden bir pencere gösterir ve ayarları doğrudan cihazlara USB HID üzerinden yazar.
+GearHub is a single-file Windows app that replaces ASUS Armoury Crate and the Corsair iCUE service. It is written in Rust. It runs quietly in the tray, and when opened it shows a window that closely mimics the Armoury Crate interface. Settings are written straight to the devices over USB HID.
 
-Ölçülen fark (ayrıntılar [Performans](#performans) bölümünde):
+Measured difference (details in [Performance](#performance)):
 
-| | Armoury Crate | GearHub (tepside) |
+| | Armoury Crate | GearHub (in tray) |
 |---|---|---|
-| Süreç | 24 | 1 |
-| Bellek (çalışan küme) | ~685 MB | ~10 MB |
-| Arka plan CPU | ~49 ms/sn | ~0,4 ms/sn |
+| Processes | 24 | 1 |
+| Memory (working set) | ~685 MB | ~10 MB |
+| Background CPU | ~49 ms/s | ~0.4 ms/s |
 
-> Bu proje sahibinin kendi donanımı için yazıldı. Aşağıdaki cihazlar dışındaki modeller desteklenmez; başka bir cihazla denenmemiştir.
+> This project was written for the owner's own hardware. Models other than the devices below are not supported and have not been tried.
 
-## İçindekiler
+## Download
 
-- [Desteklenen cihazlar](#desteklenen-cihazlar)
-- [Özellikler](#özellikler)
-- [Güvenlik kuralları](#güvenlik-kuralları)
-- [Kurulum](#kurulum)
-- [Kullanım](#kullanım)
-- [Komut satırı](#komut-satırı)
-- [Dosya konumları](#dosya-konumları)
-- [Mimari](#mimari)
-- [Arayüz ve ASUS görselleri](#arayüz-ve-asus-görselleri)
-- [Performans](#performans)
-- [Bilinen sınırlamalar](#bilinen-sınırlamalar)
-- [Belgeler](#belgeler)
-- [Lisans ve kaynaklar](#lisans-ve-kaynaklar)
+**[Download gearhub.exe (latest release)](https://github.com/Burqk1/gearhub/releases/latest/download/gearhub.exe)**
 
-## Desteklenen cihazlar
+No installer is needed. Download the file and double-click it. All releases are on the [Releases](https://github.com/Burqk1/gearhub/releases) page.
 
-| Cihaz | USB kimliği | Bağlantı | Durum |
+The exe is not code-signed, so Windows SmartScreen may show "Windows protected your PC" on first launch. Click **More info → Run anyway**. You can also [build it from source](#building-from-source).
+
+## Contents
+
+- [Download](#download)
+- [Supported devices](#supported-devices)
+- [Features](#features)
+- [Safety rules](#safety-rules)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Command line](#command-line)
+- [File locations](#file-locations)
+- [Architecture](#architecture)
+- [Interface and ASUS assets](#interface-and-asus-assets)
+- [Performance](#performance)
+- [Known limitations](#known-limitations)
+- [Documents](#documents)
+- [License and sources](#license-and-sources)
+
+## Supported devices
+
+| Device | USB ID | Connection | Status |
 |---|---|---|---|
-| ROG GLADIUS III Wireless AimPoint (fare) | `0B05:1A72` | 2,4 GHz alıcı, kullanım sayfası `FF01` | Okuma ve yazma |
-| ROG AZOTH (klavye) | `0B05:1ACE` | ROG OMNI alıcısı, rapor ID `0x02` | Okuma ve yazma |
-| ROG DELTA II (kulaklık) | `0B05:1AFA` | Kendi alıcısı, rapor ID `0xCC` | Okuma ve yazma |
-| Corsair H100i PLATINUM (sıvı soğutma) | `1B1C:0C18` | USB | Durum okuma, fan ve pompa ayarı |
-| NVIDIA GPU (TUF RTX 3080) | NVML | – | Yalnızca okuma |
-| ROG MAXIMUS XI FORMULA (anakart Aura) | `0B05:18A5` | USB | Yalnızca arayüz (önizleme) |
+| ROG GLADIUS III Wireless AimPoint (mouse) | `0B05:1A72` | 2.4 GHz receiver, usage page `FF01` | Read and write |
+| ROG AZOTH (keyboard) | `0B05:1ACE` | ROG OMNI receiver, report ID `0x02` | Read and write |
+| ROG DELTA II (headset) | `0B05:1AFA` | Own receiver, report ID `0xCC` | Read and write |
+| Corsair H100i PLATINUM (liquid cooler) | `1B1C:0C18` | USB | Status read, fan and pump settings |
+| NVIDIA GPU (TUF RTX 3080) | NVML | – | Read only |
+| ROG MAXIMUS XI FORMULA (motherboard Aura) | `0B05:18A5` | USB | Interface only (preview) |
 
-## Özellikler
+## Features
 
-"Doğrulandı" işareti, ayarın cihaza yazılıp geri okunduğu ve sonra eski değerine döndürüldüğü anlamına gelir. Her doğrulamanın ayrıntısı [docs/PROTOCOLS.md](docs/PROTOCOLS.md) içindedir.
+"Verified" means the setting was written to the device, read back, and then restored to its old value. Details of every verification are in [docs/PROTOCOLS.md](docs/PROTOCOLS.md).
 
-### Fare: GLADIUS III
+### Mouse: GLADIUS III
 
-| Ayar | Komut | Durum |
+| Setting | Command | Status |
 |---|---|---|
-| Profil (1–5) | `51 00` | Doğrulandı |
-| DPI aşaması ve DPI değerleri, aşama renkleri | `51 31`, `50 02` | Doğrulandı |
-| Raporlama hızı (125–1000 Hz) | `51 31 04` | Doğrulandı |
-| Açı yakalama | `51 31 06` | Doğrulandı |
-| Kalkış mesafesi (lift-off) | `51 35` | Doğrulandı |
-| Uyku süresi ve düşük pil uyarısı | `51 37` | Doğrulandı |
-| Aydınlatma (logo, tekerlek, alt bölgeler) | `51 28` | Doğrulandı |
-| Düğme atama: fare işlevleri | `51 21` | Doğrulandı |
-| Düğme atama: multimedya | `51 21` | Doğrulandı |
-| Düğme atama: klavye tuşları (104 tuş) | `51 21` | Doğrulandı |
-| Kaydet | `50 03` | Her yazmadan sonra otomatik |
-| Makro atama, açı ayarı | – | Yok (bkz. sınırlamalar) |
+| Profile (1–5) | `51 00` | Verified |
+| DPI stage, DPI values, stage colors | `51 31`, `50 02` | Verified |
+| Polling rate (125–1000 Hz) | `51 31 04` | Verified |
+| Angle snapping | `51 31 06` | Verified |
+| Lift-off distance | `51 35` | Verified |
+| Sleep timer and low-battery warning | `51 37` | Verified |
+| Lighting (logo, wheel, bottom zones) | `51 28` | Verified |
+| Button binding: mouse functions | `51 21` | Verified |
+| Button binding: multimedia | `51 21` | Verified |
+| Button binding: keyboard keys (104 keys) | `51 21` | Verified |
+| Save | `50 03` | Automatic after every write |
+| Macro binding, angle tuning | – | Not available (see limitations) |
 
-Sol düğmenin ataması kodda engellidir. Yanlışlıkla değişirse fareyle tıklanamaz.
+Rebinding the left button is blocked in code. If it changed by mistake, the mouse could no longer click.
 
-### Klavye: AZOTH (OMNI alıcısı üzerinden)
+### Keyboard: AZOTH (via the OMNI receiver)
 
-| Ayar | Komut | Durum |
+| Setting | Command | Status |
 |---|---|---|
-| 10 aydınlatma efekti, hız, parlaklık, renk | `51 2C` | Doğrulandı |
-| Aydınlatmayı kaydet | `50 55` | Doğrulandı |
-| Uyku süresi | `51 38` | Doğrulandı |
-| Düşük pil uyarısı | `51 3A` | Doğrulandı |
-| Güç tasarrufu modu | `51 39` | Doğrulandı |
-| OLED hazır animasyonu (6 adet) | `61 00` | Doğrulandı (`21 00` ile geri okunuyor) |
-| OLED açma/kapama, parlaklık | `69 00`, `68 00` | Cihaz kabul ediyor, geri okunamıyor |
-| OLED saatini eşitleme | `63 00` | Yazıldı, test edilmedi |
-| Tuş atama | `51 20` | Cihaz kabul ediyor, geri okunamıyor |
-| Kontrol düğmesi işlevleri | – | Önizleme (komut bilinmiyor) |
-| Özel OLED görseli, bilgi başlığı, müzik modu | – | Bilerek kapalı |
+| 10 lighting effects, speed, brightness, color | `51 2C` | Verified |
+| Save lighting | `50 55` | Verified |
+| Sleep timer | `51 38` | Verified |
+| Low-battery warning | `51 3A` | Verified |
+| Power saving mode | `51 39` | Verified |
+| OLED built-in animation (6) | `61 00` | Verified (read back with `21 00`) |
+| OLED on/off, brightness | `69 00`, `68 00` | Accepted by the device, cannot be read back |
+| OLED clock sync | `63 00` | Written, not tested |
+| Key remapping | `51 20` | Accepted by the device, cannot be read back |
+| Control knob functions | – | Preview (command unknown) |
+| Custom OLED image, info banner, music mode | – | Disabled on purpose |
 
-Klavye tuş atamalarını ve OLED açık/parlaklık değerlerini geri bildirmez. GearHub bunları cihaz kabul ettikten sonra kendi `devstate.txt` dosyasına yazar.
+The keyboard does not report key remaps or OLED on/brightness values. GearHub stores them in its own `devstate.txt` after the device accepts them.
 
-### Kulaklık: DELTA II
+### Headset: DELTA II
 
-| Ayar | Komut | Durum |
+| Setting | Command | Status |
 |---|---|---|
-| Işık açma/kapama, efekt, renk, parlaklık | `51 10`, `51 28` | Doğrulandı |
-| Uyku süresi, düşük pil uyarısı | `51 37` | Doğrulandı |
-| Donanım ekolayzeri (8 bant, AC'nin profil ve hazır ayarları) | `41 03`, `41 04`, `41 06` | Yazıldı, test edilmedi |
-| Yan ses (sidetone) | `41 11`, `61 11` | Yazıldı, test edilmedi |
-| Mikrofon gürültü azaltma (3 seviye) | `41 02`, `41 10` | Yazıldı, test edilmedi |
+| Light on/off, effect, color, brightness | `51 10`, `51 28` | Verified |
+| Sleep timer, low-battery warning | `51 37` | Verified |
+| Hardware equalizer (8 bands, AC profiles and presets) | `41 03`, `41 04`, `41 06` | Written, not tested |
+| Sidetone | `41 11`, `61 11` | Written, not tested |
+| Microphone noise reduction (3 levels) | `41 02`, `41 10` | Written, not tested |
 
-Armoury Crate'teki bas güçlendirme, kompresör, sanal surround, Gürültü Geçidi ve Mükemmel Ses kulaklıkta değil, ASUS'un Windows ses sürücüsünde çalışır. GearHub bunları sağlamaz. Ekolayzer ise kulaklığın kendi donanımında çalıştığı için GearHub kapalıyken de etkin kalır.
+Bass boost, compressor, virtual surround, Noise Gate and Perfect Voice in Armoury Crate run in ASUS's Windows audio driver, not in the headset. GearHub does not provide them. The equalizer runs in the headset's own hardware, so it stays active even when GearHub is closed.
 
-Armoury Crate'in gösterdiği 8 bant (125 Hz – 16 kHz), cihazın 10 bandından 2–9 numaralı olanlardır. 32 ve 64 Hz bantlarına dokunulmaz.
+The 8 bands Armoury Crate shows (125 Hz – 16 kHz) are bands 2–9 of the device's 10 bands. The 32 and 64 Hz bands are left untouched.
 
-### Soğutma: Corsair H100i PLATINUM
+### Cooling: Corsair H100i PLATINUM
 
-- Sıvı sıcaklığı, fan ve pompa devri okunur.
-- Fan eğrisi profilleri: Sessiz, Dengeli, Performans, Tam (%100).
-- Pompa modları: Sessiz, Dengeli, Ekstrem.
-- Corsair servisi açıkken cihaza yazılmaz. Servis her açılışta kendi eğrisini geri yazdığı için GearHub, Ayarlar sayfasından servisi durdurup elle başlatmaya alabilir veya eski haline döndürebilir.
+- Reads liquid temperature, fan and pump speed.
+- Fan curve profiles: Quiet, Balanced, Performance, Full (100%).
+- Pump modes: Quiet, Balanced, Extreme.
+- Nothing is written to the device while the Corsair service is running. The service writes back its own curve at every start, so GearHub can stop the service and set it to manual start from the Settings page, or restore it.
 
-### Diğer sayfalar
+### Other pages
 
-- **Pano:** CPU, RAM, disk ve GPU kullanımı; GPU sıcaklığı, fan, güç ve saat hızları; fan modu seçimi.
-- **Cihazlar:** tüm cihazlar Armoury Crate'teki kartlarla.
-- **Oyun Kitaplığı:** Steam kütüphanesi taranır (`libraryfolders.vdf`, `appmanifest`), kapak görselleriyle listelenir ve `steam://rungameid` ile başlatılır.
-- **Ayarlar:** birlikte başlatma, giriş sayfası, çizim stili, düşük pil bildirimi, Corsair servis kontrolü.
-- **Tepsi:** sol tık pil durumlarını gösterir. Düşük pilde Windows bildirimi gelir (%20 ve %10).
-- Aura, Senaryo Profili, Makrolar, Araçlar, Özellik Kitaplığı ve Kullanıcı merkezi sayfaları görünüş olarak vardır, işlev olarak önizlemedir.
+- **Dashboard:** CPU, RAM, disk and GPU usage; GPU temperature, fan, power and clocks; fan mode selection.
+- **Devices:** all devices, with the same cards as Armoury Crate.
+- **Game Library:** scans the Steam library (`libraryfolders.vdf`, `appmanifest`), lists games with cover art and launches them with `steam://rungameid`.
+- **Settings:** start with Windows, start page, rendering style, low-battery notification, Corsair service control.
+- **Tray:** left click shows battery levels. A Windows notification appears on low battery (20% and 10%).
+- Aura, Scenario Profiles, Macros, Tools, Feature Library and User Center pages exist visually but are previews only.
 
-## Güvenlik kuralları
+The app interface is in Turkish, matching the Turkish Armoury Crate it mimics.
 
-Cihazlara gönderilen her paket `control::Conn::send` içinden geçer ve önce bir izin listesinden kontrol edilir. Listede olmayan komut cihaza hiç ulaşmaz.
+## Safety rules
 
-- **Ortak izin listesi:** `12 xx` (okuma), `50 02`, `50 03`, `50 55`, `51 xx`, `C0 81`.
-- **Cihaza özel ek liste:** tam 2 baytlık önekler. Örneğin kulaklık için yalnızca `41 02`, `41 03`, `41 04`, `41 06`, `41 10`, `41 11`, `41 20`, `61 11`. Klavye için OLED komutları. Bu komutlar diğer cihazlarda reddedilir.
-- **`50 40` her zaman yasak.** Bu, DELTA II'de fabrika sıfırlamasıdır. Bir cihazın ek listesinde yer alsa bile reddedilir; birim testi bunu kontrol eder.
-- **Hiçbir cihaza yazılmayanlar:** aygıt yazılımı (firmware), önyükleyici, DFU, eşleştirme, eşleştirmeyi kaldırma ve cihaz belleğine makro/görsel yükleme komutları.
-- Okumalar zaman aşımında tekrar denenir. Tüm yazmalar mutlak değer taşıdığı için tekrar zararsızdır.
-- Cihaz uykudaysa `FF AA` döner. Arayüz bunu "uyandırmak için bir tuşa basın" olarak gösterir; tekrar yazmaz.
+Every packet sent to a device goes through `control::Conn::send` and is checked against an allow-list first. A command not on the list never reaches the device.
 
-## Kurulum
+- **Common allow-list:** `12 xx` (reads), `50 02`, `50 03`, `50 55`, `51 xx`, `C0 81`.
+- **Per-device extra list:** exact 2-byte prefixes. For example, for the headset only `41 02`, `41 03`, `41 04`, `41 06`, `41 10`, `41 11`, `41 20`, `61 11`. For the keyboard, the OLED commands. These are refused on other devices.
+- **`50 40` is always forbidden.** On the DELTA II this is a factory reset. It is refused even if it appears in a device's extra list; a unit test checks this.
+- **Never written to any device:** firmware, bootloader, DFU, pairing, unpairing, and commands that upload macros or images to device memory.
+- Reads are retried on timeout. All writes carry absolute values, so a repeat is harmless.
+- When a device is asleep it replies `FF AA`. The interface shows this as "press a key to wake it" and does not write again.
 
-### Hazır sürüm
+## Installation
 
-Her `main` gönderiminde GitHub Actions bir Windows derlemesi üretir. **Actions → Build → son çalıştırma → `gearhub-windows`** içinden `gearhub.exe` indirilir.
+### Prebuilt release
 
-### Kaynaktan derleme
+Download `gearhub.exe` from the [latest release](https://github.com/Burqk1/gearhub/releases/latest). Every push to `main` also produces a build under **Actions → Build → latest run → `gearhub-windows`** (requires a GitHub login).
 
-Gerekenler: Windows 10/11 ve güncel Rust (stable).
+### Building from source
+
+Requirements: Windows 10/11 and current stable Rust.
 
 ```sh
 git clone https://github.com/Burqk1/gearhub.git
@@ -137,188 +148,188 @@ cd gearhub
 cargo build --release
 ```
 
-Çıktı: `target\release\gearhub.exe`. Sürüm profili LTO ve `strip` ile derlenir; tek dosyadır, kurulum gerektirmez.
+Output: `target\release\gearhub.exe`. The release profile uses LTO and `strip`; it is a single file and needs no installation.
 
-### Kalıcı kurulum
+### Permanent setup
 
-1. `gearhub.exe` dosyasını `%LOCALAPPDATA%\GearHub\` klasörüne kopyalayın.
-2. Uygulamayı açın, **Ayarlar → Genel Ayarlar → Birlikte başlat** seçeneğini açın. Bu, `HKCU\...\CurrentVersion\Run` altına `gearhub.exe tray` kaydını ekler.
-3. Armoury Crate ve Corsair servisleri cihazlara aynı anda yazmaya çalışır. GearHub'ı kullanırken bunları kapatın.
+1. Copy `gearhub.exe` to `%LOCALAPPDATA%\GearHub\`.
+2. Open the app and turn on **Settings → General Settings → Start with Windows**. This adds a `gearhub.exe tray` entry under `HKCU\...\CurrentVersion\Run`.
+3. Armoury Crate and the Corsair service try to write to the devices at the same time. Close them while using GearHub.
 
-Güncellemek için: tepsideki GearHub'ı kapatın, yeni `gearhub.exe` dosyasını aynı yere kopyalayın ve yeniden başlatın.
+To update: quit GearHub from the tray, copy the new `gearhub.exe` to the same place and start it again.
 
-## Kullanım
+## Usage
 
-- `gearhub.exe`: pencereyi açar.
-- `gearhub.exe tray`: yalnızca tepside başlar. Pencereye tepsiden çift tıklayarak ulaşılır.
+- `gearhub.exe`: opens the window.
+- `gearhub.exe tray`: starts in the tray only. Double-click the tray icon to open the window.
 
-Cihaz sayfaları açıldığında cihazdan güncel ayarlar okunur. Bir ayarı değiştirdiğinizde komut cihaza hemen gönderilir, cihazdan geri okunur ve ekran okunan değeri gösterir. Bir sayfada "önizleme" notu varsa o bölümdeki ayarlar yalnızca arayüzde değişir, cihaza gönderilmez.
+When a device page opens, current settings are read from the device. When you change a setting, the command is sent to the device immediately, read back, and the screen shows the value that was read. If a page has a "preview" note, settings in that section only change in the interface and are not sent to the device.
 
-Cihazlar yaklaşık 3 dakika boşta kalınca uyur. Bu sırada sayfa bir uyarıyla kilitlenir. Fareyi oynatmak veya klavyede bir tuşa basmak yeterlidir.
+Devices sleep after about 3 minutes idle. The page is then locked with a warning. Moving the mouse or pressing a key on the keyboard is enough to wake it.
 
-## Komut satırı
+## Command line
 
-Teşhis ve donanım testleri için. Her yazma komutu önce mevcut değeri, sonra geri okunan değeri yazdırır.
+For diagnostics and hardware tests. Every write command prints the current value first, then the value read back.
 
 ```text
-gearhub probe [-v]            Tüm cihazları salt okunur yoklar
-gearhub batt                  Pil durumları
-gearhub aio | aio-quiet       H100i durumu / sessiz eğriyi uygula
+gearhub probe [-v]            Read-only probe of all devices
+gearhub batt                  Battery levels
+gearhub aio | aio-quiet       H100i status / apply the quiet curve
 
-gearhub mouse read            Tüm fare ayarları
+gearhub mouse read            All mouse settings
 gearhub mouse poll <hz>       125 | 250 | 500 | 1000
-gearhub mouse snap <on|off>   Açı yakalama
-gearhub mouse stage <0-3>     Etkin DPI aşaması
-gearhub mouse dpi <aşama> <değer>
-gearhub mouse light ...       Aydınlatma
+gearhub mouse snap <on|off>   Angle snapping
+gearhub mouse stage <0-3>     Active DPI stage
+gearhub mouse dpi <stage> <value>
+gearhub mouse light ...       Lighting
 gearhub mouse profile <0-4>
-gearhub mouse energy <kapanma> <düşük pil>
-gearhub mouse lod <0|1>       Kalkış mesafesi
-gearhub mouse buttons         Düğme atamalarını oku
-gearhub mouse bind <kaynak> <hedef>   Onaltılık kodlar, ör. 01E5 0004
+gearhub mouse energy <power-off> <low-battery>
+gearhub mouse lod <0|1>       Lift-off distance
+gearhub mouse buttons         Read button bindings
+gearhub mouse bind <source> <target>   Hex codes, e.g. 01E5 0004
 gearhub mouse save            50 03
 
-gearhub kb read | raw         Durum, güç
-gearhub kb sleep <id>         0..4 = 1/2/3/5/10 dk, 255 = asla
-gearhub kb lowbat <yüzde>     0, 10..50
-gearhub kb psave <on|off>     Güç tasarrufu
-gearhub kb fx <mod> <slow|normal|fast> <parlaklık> <r> <g> <b>
-gearhub kb anim [0-5]         OLED animasyonu (argümansız: oku)
+gearhub kb read | raw         Status, power
+gearhub kb sleep <id>         0..4 = 1/2/3/5/10 min, 255 = never
+gearhub kb lowbat <percent>   0, 10..50
+gearhub kb psave <on|off>     Power saving
+gearhub kb fx <mode> <slow|normal|fast> <brightness> <r> <g> <b>
+gearhub kb anim [0-5]         OLED animation (no argument: read)
 gearhub kb oled <on|off>
 gearhub kb oledbright <0-100>
-gearhub kb bind <kaynak> <hedef>      Onaltılık; hedef = kaynak geri alır
-gearhub kb send <bayt...>     Ham paket (izin listesine tabi)
+gearhub kb bind <source> <target>     Hex; target = source restores
+gearhub kb send <bytes...>    Raw packet (subject to the allow-list)
 gearhub kb save               50 55
 
-gearhub hs read | audio       Aydınlatma ve güç / ses ayarları
-gearhub hs sleep <dk> | lowbat <yüzde>
-gearhub hs lighton <on|off> | light <mod> <parlaklık> <r> <g> <b>
+gearhub hs read | audio       Lighting and power / audio settings
+gearhub hs sleep <min> | lowbat <percent>
+gearhub hs lighton <on|off> | light <mode> <brightness> <r> <g> <b>
 gearhub hs eqon <on|off>
-gearhub hs eq <10 kazanç, 0..100>
+gearhub hs eq <10 gains, 0..100>
 gearhub hs sidetone <on|off> <0-20>
 gearhub hs nr <on|off> <0-2>
 ```
 
-Komut satırı çıktısı yalnızca bir konsoldan (cmd, Git Bash) çalıştırıldığında görünür.
+Command-line output is only visible when run from a console (cmd, Git Bash).
 
-## Dosya konumları
+## File locations
 
-| Yol | İçerik |
+| Path | Contents |
 |---|---|
-| `%APPDATA%\GearHub\config.txt` | Fan profili, pompa modu, başlangıç sayfası, çizim stili |
-| `%APPDATA%\GearHub\devstate.txt` | Cihazın geri bildiremediği değerler: klavye tuş atamaları, OLED açık/parlaklık |
-| `%APPDATA%\GearHub\battery.txt` | Son bilinen pil değerleri (tepsi için) |
-| `%APPDATA%\GearHub\acnav-<sürüm>.txt` | Armoury Crate'ten çıkarılan menü simgesi önbelleği |
-| `%LOCALAPPDATA%\GearHub\gearhub.exe` | Önerilen kurulum yeri |
+| `%APPDATA%\GearHub\config.txt` | Fan profile, pump mode, start page, rendering style |
+| `%APPDATA%\GearHub\devstate.txt` | Values the device cannot report: keyboard key remaps, OLED on/brightness |
+| `%APPDATA%\GearHub\battery.txt` | Last known battery levels (for the tray) |
+| `%APPDATA%\GearHub\acnav-<version>.txt` | Cache of menu icons extracted from Armoury Crate |
+| `%LOCALAPPDATA%\GearHub\gearhub.exe` | Recommended install location |
 
-## Mimari
+## Architecture
 
 ```text
-main.rs        Giriş noktası: komut satırı, pencere veya tepsi
-app.rs         eframe uygulaması, sayfa durumu, Windows entegrasyonu
-acpages.rs     Armoury Crate kabuğu: kenar çubuğu, Pano, Cihazlar, Ayarlar...
-devpages.rs    Cihaz sayfaları (fare, klavye, kulaklık, OMNI, anakart, GPU)
-acui.rs        AC görünümlü bileşenler, renkler, yazı tipleri, görsel önbelleği
-worker.rs      Arka plan iş parçacığı: HidApi sahibi, cihaz işlemleri, yoklama
-control/       Cihaz protokolleri (saf paket oluşturucular + birim testleri)
-  mod.rs       Conn, izin listesi, NAK işleme
+main.rs        Entry point: command line, window or tray
+app.rs         eframe app, page state, Windows integration
+acpages.rs     Armoury Crate shell: sidebar, Dashboard, Devices, Settings...
+devpages.rs    Device pages (mouse, keyboard, headset, OMNI, motherboard, GPU)
+acui.rs        AC-style widgets, colors, fonts, image cache
+worker.rs      Background thread: owns HidApi, device operations, polling
+control/       Device protocols (pure packet builders + unit tests)
+  mod.rs       Conn, allow-list, NAK handling
   mouse.rs     GLADIUS III
   keyboard.rs  AZOTH
   headset.rs   DELTA II
-hid.rs         hidapi yardımcıları (cihaz bulma, istek/cevap)
+hid.rs         hidapi helpers (device lookup, request/response)
 aio.rs         Corsair H100i PLATINUM
-devices.rs     Pil okumaları
-gpu.rs         NVML (salt okunur)
+devices.rs     Battery readings
+gpu.rs         NVML (read only)
 sys.rs         CPU, RAM, disk
-games.rs       Steam kütüphanesi
-icons.rs       SVG rasterleştirme (resvg)
-images.rs      Cihaz fotoğrafları ve arka planlar
-probe.rs       Salt okunur teşhis
+games.rs       Steam library
+icons.rs       SVG rasterization (resvg)
+images.rs      Device photos and backgrounds
+probe.rs       Read-only diagnostics
 ```
 
-Arayüz cihazlarla hiçbir zaman doğrudan konuşmaz. Arayüz bir `Cmd` gönderir (`Cmd::Mouse(MouseOp::Dpi(..))` gibi). Worker cihazı açar, ayarı yazar, gerekiyorsa kaydeder, geri okur ve sonucu ortak `Snapshot` içine koyar. Arayüz bir sonraki karede bu değeri gösterir. Böylece ekrandaki değer her zaman cihazdan okunan değerdir.
+The interface never talks to devices directly. It sends a `Cmd` (such as `Cmd::Mouse(MouseOp::Dpi(..))`). The worker opens the device, writes the setting, saves if needed, reads it back and puts the result in the shared `Snapshot`. The interface shows that value on the next frame. This way the value on screen is always the one read from the device.
 
-Paket oluşturucular saf fonksiyonlardır ve donanım olmadan test edilir:
+Packet builders are pure functions and are tested without hardware:
 
 ```sh
 cargo test
 ```
 
-## Arayüz ve ASUS görselleri
+## Interface and ASUS assets
 
-Arayüz, Armoury Crate'in düzenini, renklerini, sekmelerini ve Türkçe metinlerini taklit eder. Ayrıntılı ölçüler [docs/AC_UI_SPEC.md](docs/AC_UI_SPEC.md) içindedir.
+The interface mimics Armoury Crate's layout, colors, tabs and Turkish text. Detailed measurements are in [docs/AC_UI_SPEC.md](docs/AC_UI_SPEC.md).
 
-ASUS'a ait hiçbir görsel, simge veya yazı tipi bu depoda yoktur. GearHub bunları çalışırken bilgisayarda kurulu Armoury Crate dosyalarından okur:
+No ASUS images, icons or fonts are in this repository. GearHub reads them at runtime from the Armoury Crate files installed on the computer:
 
-- **Uygulama paketi:** yeri kayıt defterindeki `AppModel\Repository\Packages` anahtarından bulunur. Buradan simgeler (`CC\Assets\Twentieth\...`), arka planlar ve çizgi çizimler okunur.
-- **`ArmouryCrate.dll`:** menü simgeleri buradaki SVG yol verilerinden çıkarılır.
-- **`C:\Program Files (x86)\ASUS\ArmouryDevice\View\<cihaz>`:** cihaz çizimleri, fare parça vurguları ve OLED önizlemeleri (6770 = GLADIUS III, 6789 = AZOTH, 6906 = DELTA II).
-- **`ProgramData\ASUS\ROG Live Service\DeviceContent`:** ürün fotoğrafları.
+- **App package:** located through the `AppModel\Repository\Packages` registry key. Icons (`CC\Assets\Twentieth\...`), backgrounds and line drawings are read from here.
+- **`ArmouryCrate.dll`:** menu icons are extracted from the SVG path data in it.
+- **`C:\Program Files (x86)\ASUS\ArmouryDevice\View\<device>`:** device drawings, mouse part highlights and OLED previews (6770 = GLADIUS III, 6789 = AZOTH, 6906 = DELTA II).
+- **`ProgramData\ASUS\ROG Live Service\DeviceContent`:** product photos.
 
-Bu dosyalar yoksa ilgili yerlerde yedek çizimler veya boş alan görünür; cihaz kontrolü etkilenmez. `.gitignore` tüm `*.png` dosyalarını dışarıda tutar.
+If these files are missing, fallback drawings or empty space appear in their place; device control is not affected. `.gitignore` excludes all `*.png` files.
 
-## Performans
+## Performance
 
-Ölçüm tarihi: 28.11.2026. Sistem: i7-9700K (8 çekirdek, 3,6 GHz), 32 GB RAM, RTX 3080, Windows 11. GearHub 0.9.1, Armoury Crate aynı anda çalışırken ve aynı zaman aralığında ölçüldü.
+Measured on 2026-11-28. System: i7-9700K (8 cores, 3.6 GHz), 32 GB RAM, RTX 3080, Windows 11. GearHub 0.9.1, measured with Armoury Crate running at the same time, over the same interval.
 
-### Boşta (yalnızca tepsi)
+### Idle (tray only)
 
-| Ölçüt | Armoury Crate | GearHub |
+| Metric | Armoury Crate | GearHub |
 |---|---|---|
-| Süreç sayısı | 24 | 1 |
-| İş parçacığı | ~870 | 7 |
-| Tanıtıcı (handle) | ~15 900 | ~350 |
-| Çalışan küme (working set) | ~685 MB | ort. 9,7 MB, en çok 11,3 MB (2 dk) |
-| Özel bellek (commit) | ~2 313 MB | ~172 MB |
-| CPU | ~49 ms/sn (%0,62 tüm çekirdekler) | ~0,4 ms/sn (%0,005) |
+| Processes | 24 | 1 |
+| Threads | ~870 | 7 |
+| Handles | ~15,900 | ~350 |
+| Working set | ~685 MB | avg 9.7 MB, max 11.3 MB (2 min) |
+| Private memory (commit) | ~2,313 MB | ~172 MB |
+| CPU | ~49 ms/s (0.62% of all cores) | ~0.4 ms/s (0.005%) |
 
-### GearHub'ın diğer durumları
+### Other GearHub states
 
-| Durum | Sonuç |
+| State | Result |
 |---|---|
-| Tepside başlatma (süreç oluşması) | ~60 ms |
-| Pencere açıkken çalışan küme | ~36 MB |
-| Pencere açık, Pano önde (canlı veri) | ~20 ms/sn CPU (%0,25) |
-| Pencere kapandıktan 10 sn sonra çalışan küme | ~2 MB (sonra ~10 MB'ta sabitlenir) |
-| İkinci kez başlatınca pencerenin görünmesi | 100 ms altında |
-| `gearhub.exe` boyutu | 6,9 MB |
+| Starting in tray (process creation) | ~60 ms |
+| Working set with the window open | ~36 MB |
+| Window open, Dashboard in front (live data) | ~20 ms/s CPU (0.25%) |
+| Working set 10 s after the window closes | ~2 MB (then settles at ~10 MB) |
+| Window appearing on second launch | under 100 ms |
+| `gearhub.exe` size | 6.9 MB |
 
-### Ölçüm yöntemi
+### Method
 
-- **CPU:** `QueryProcessCycleTime` ile süreç başına CPU döngüsü sayıldı ve nominal saat hızıyla süreye çevrildi. `TotalProcessorTime` kullanılmadı, çünkü 15,6 ms'lik saat tıkıyla örnekleme yapar ve çok kısa işleri hiç saymayabilir.
-- **Bellek:** çalışan küme 1 saniyede bir örneklendi. Özel bellek `PrivateMemorySize64` değeridir.
-- **Armoury Crate grubu:** `ArmouryCrate*`, `asus_framework`, `ROGLiveService`, `LightingService`, `AsusCertService`, `AsusFanControlService`, `AcPowerNotification`, `ArmourySocketServer`, `ArmourySwAgent`, `ArmouryAudioAgent`, `ArmouryHtmlDebugServer`, `GameSDK`.
+- **CPU:** per-process CPU cycles were counted with `QueryProcessCycleTime` and converted to time using the nominal clock speed. `TotalProcessorTime` was not used, because it samples on the 15.6 ms clock tick and can miss very short work entirely.
+- **Memory:** working set sampled once per second. Private memory is `PrivateMemorySize64`.
+- **Armoury Crate group:** `ArmouryCrate*`, `asus_framework`, `ROGLiveService`, `LightingService`, `AsusCertService`, `AsusFanControlService`, `AcPowerNotification`, `ArmourySocketServer`, `ArmourySwAgent`, `ArmouryAudioAgent`, `ArmouryHtmlDebugServer`, `GameSDK`.
 
-### Neden özel bellek çalışan kümeden büyük?
+### Why is private memory larger than the working set?
 
-GearHub'ın özel belleğinin büyük kısmı kendi kodu değil, OpenGL penceresi için yüklenen NVIDIA sürücüsüdür. `nvgpucomp64.dll` 110 MB, `nvoglv64.dll` 41 MB, GPU okuması için `nvml.dll` 23 MB tutar. Pencere gizlendikten 3 saniye sonra GearHub `K32EmptyWorkingSet` ile bu sayfaları Windows'a geri verir. Bu yüzden tepsideyken fiziksel bellekte yaklaşık 10 MB kalır. Pencere tekrar açıldığında gereken sayfalar geri yüklenir.
+Most of GearHub's private memory is not its own code but the NVIDIA driver loaded for the OpenGL window. `nvgpucomp64.dll` holds 110 MB, `nvoglv64.dll` 41 MB, and `nvml.dll` (for GPU readings) 23 MB. Three seconds after the window is hidden, GearHub returns these pages to Windows with `K32EmptyWorkingSet`. That is why about 10 MB stays in physical memory while in the tray. When the window opens again, the needed pages are loaded back.
 
-## Bilinen sınırlamalar
+## Known limitations
 
-- **Kontrol düğmesi (AZOTH):** düğme işlev listesinin protokolü bulunamadı. Sayfa önizlemedir.
-- **Makrolar ve özel OLED içerikleri:** cihaz belleğine veri yükler. Bozulma riski nedeniyle uygulanmadı.
-- **Kulaklık ses ayarları:** ekolayzer, yan ses ve gürültü azaltma henüz donanımda doğrulanmadı.
-- **Klavye tuş atamaları:** klavye mevcut atamaları bildiremez. GearHub dışında (örneğin Armoury Crate ile) yapılan atamalar GearHub'da görünmez.
-- **Anakart Aura ve ARGB:** yalnızca arayüz. Kart üzerindeki LED'ler için çekirdek sürücüsü gerekir.
-- **Aygıt yazılımı güncellemesi:** yapılmaz. ASUS'un kendi güncelleme aracı kullanılmalıdır.
-- Uygulama yalnızca Windows'ta çalışır.
+- **Control knob (AZOTH):** the protocol for the knob's function list was not found. The page is a preview.
+- **Macros and custom OLED content:** these upload data to device memory. Not implemented because of the risk of corruption.
+- **Headset audio settings:** equalizer, sidetone and noise reduction are not yet verified on hardware.
+- **Keyboard key remaps:** the keyboard cannot report its current remaps. Remaps made outside GearHub (for example with Armoury Crate) do not show up in GearHub.
+- **Motherboard Aura and ARGB:** interface only. The on-board LEDs need a kernel driver.
+- **Firmware updates:** not done. Use ASUS's own update tool.
+- The app runs on Windows only.
 
-## Belgeler
+## Documents
 
-- [docs/PROTOCOLS.md](docs/PROTOCOLS.md): her cihazın paket yapısı, kaynakları ve donanım doğrulama kayıtları.
-- [docs/AC_UI_SPEC.md](docs/AC_UI_SPEC.md): Armoury Crate arayüz ölçüleri, renkleri ve sayfa düzenleri.
+- [docs/PROTOCOLS.md](docs/PROTOCOLS.md): packet layout for each device, sources and hardware verification logs.
+- [docs/AC_UI_SPEC.md](docs/AC_UI_SPEC.md): Armoury Crate interface measurements, colors and page layouts.
 
-## Lisans ve kaynaklar
+## License and sources
 
 GPL-3.0-or-later.
 
-Protokol bilgileri şu açık kaynak projelerle karşılaştırılarak doğrulandı. Kod bağımsız olarak yazılmıştır:
+Protocol details were verified against these open-source projects. The code was written independently:
 
-- [G-Helper](https://github.com/seerge/g-helper) (GPL-3.0): ASUS fare, klavye ve kulaklık paketleri
+- [G-Helper](https://github.com/seerge/g-helper) (GPL-3.0): ASUS mouse, keyboard and headset packets
 - [liquidctl](https://github.com/liquidctl/liquidctl) (GPL-3.0): Corsair Hydro Platinum
 - [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB): ASUS Aura USB
 - [libratbag](https://github.com/libratbag/libratbag), [HeadsetControl](https://github.com/Sapd/HeadsetControl)
 
-Bazı AZOTH komutları (`51 39`, `51 3A`) Armoury Crate'in kendi klavye SDK'sı ve tanı günlükleri incelenerek bulundu.
+Some AZOTH commands (`51 39`, `51 3A`) were found by examining Armoury Crate's own keyboard SDK and diagnostic logs.
 
-ASUS, ROG, Armoury Crate ve Corsair kendi sahiplerinin ticari markalarıdır. Bu proje bu şirketlerle ilişkili değildir.
+ASUS, ROG, Armoury Crate and Corsair are trademarks of their respective owners. This project is not affiliated with these companies.
