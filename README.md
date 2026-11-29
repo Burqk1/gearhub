@@ -292,7 +292,9 @@ No ASUS images, icons or fonts are in this repository. GearHub reads them at run
 - **`C:\Program Files (x86)\ASUS\ArmouryDevice\View\<device>`:** device drawings, mouse part highlights and OLED previews (6770 = GLADIUS III, 6789 = AZOTH, 6906 = DELTA II).
 - **`ProgramData\ASUS\ROG Live Service\DeviceContent`:** product photos.
 
-If these files are missing, fallback drawings or empty space appear in their place; device control is not affected. `.gitignore` excludes all `*.png` files.
+While Armoury Crate is installed, GearHub copies the files it uses (about 80 MB) to `%APPDATA%\GearHub\assets` once per Armoury Crate version. After Armoury Crate is uninstalled, the interface reads everything from that copy. The copy stays on your computer. Set `GEARHUB_NO_AC=1` to run GearHub as if Armoury Crate were not installed.
+
+If neither Armoury Crate nor the copy is there, fallback drawings or empty space appear instead; device control is not affected. `.gitignore` excludes all `*.png` files.
 
 ## Performance
 

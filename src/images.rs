@@ -22,24 +22,71 @@ const DEVICES: &[(&str, &str)] = &[
     ("argb", "AddressableHeader"),
 ];
 
-fn candidates(name: &str) -> Vec<PathBuf> {
-    let mut v = vec![PathBuf::from(format!(r"C:\ProgramData\ASUS\ROG Live Service\DeviceContent\{name}\{name}.png"))];
-    if let Some(la) = std::env::var_os("LOCALAPPDATA") {
-        v.push(PathBuf::from(la).join(format!(r"Packages\B9ECED6F.ArmouryCrate_qmba6cd70vzyy\LocalState\Devices\{name}\{name}.png")));
+const LOCAL_STATE: &str = r"Packages\B9ECED6F.ArmouryCrate_qmba6cd70vzyy\LocalState";
+const TILES: &[(&str, &str)] = &[("tile_mouse", "90MP02Y0-BMUA00"), ("tile_kb", "90MP0316-BKUA00"), ("tile_hs", "90YH03W0-BHUA00")];
+
+fn local_state() -> Option<PathBuf> {
+    if crate::assets::ac_hidden() {
+        return None;
     }
+    std::env::var_os("LOCALAPPDATA").map(|la| PathBuf::from(la).join(LOCAL_STATE))
+}
+
+fn rls_photo(name: &str) -> PathBuf {
+    if crate::assets::ac_hidden() {
+        return PathBuf::new();
+    }
+    PathBuf::from(crate::assets::RLS_DIR).join(name).join(format!("{name}.png"))
+}
+
+/// Product photos outside the AC package: (path in the local copy, original).
+/// Copied by `assets::sync` so they survive uninstalling Armoury Crate.
+pub fn local_sources() -> Vec<(String, PathBuf)> {
+    let mut v = Vec::new();
+    for (_, name) in DEVICES {
+        let ls = local_state().map(|l| l.join("Devices").join(name).join(format!("{name}.png")));
+        if let Some(src) = std::iter::once(rls_photo(name)).chain(ls).find(|p| p.exists()) {
+            v.push((format!("rls/{name}.png"), src));
+        }
+    }
+    if let Some(pp) = local_state().map(|l| l.join("ProductPNG")) {
+        for (_, part) in TILES {
+            for f in [format!("{part}_crop.png"), format!("{part}.png")] {
+                v.push((format!("local/ProductPNG/{f}"), pp.join(&f)));
+            }
+        }
+    }
+    v
+}
+
+fn candidates(name: &str) -> Vec<PathBuf> {
+    let mut v = vec![rls_photo(name)];
+    v.extend(local_state().map(|l| l.join("Devices").join(name).join(format!("{name}.png"))));
+    v.extend(crate::assets::local(&format!("rls/{name}.png")));
     v
 }
 
 /// Tile pictures AC shows on its "Cihazlar" page (black + white product pairs).
 fn tile_sources() -> Vec<(&'static str, Vec<PathBuf>)> {
     let mut v = Vec::new();
-    if let Some(la) = std::env::var_os("LOCALAPPDATA") {
-        let pp = PathBuf::from(la).join(r"Packages\B9ECED6F.ArmouryCrate_qmba6cd70vzyy\LocalState\ProductPNG");
-        for (key, part) in [("tile_mouse", "90MP02Y0-BMUA00"), ("tile_kb", "90MP0316-BKUA00"), ("tile_hs", "90YH03W0-BHUA00")] {
-            v.push((key, vec![pp.join(format!("{part}_crop.png")), pp.join(format!("{part}.png"))]));
+    for &(key, part) in TILES {
+        let mut c = Vec::new();
+        for f in [format!("{part}_crop.png"), format!("{part}.png")] {
+            c.extend(local_state().map(|l| l.join("ProductPNG").join(&f)));
+            c.extend(crate::assets::local(&format!("local/ProductPNG/{f}")));
+        }
+        v.push((key, c));
+    }
+    for &(key, rel) in PKG_FILES {
+        if let Some(p) = crate::icons::package_file(rel) {
+            v.push((key, vec![p]));
         }
     }
-    for (key, rel) in [
+    v
+}
+
+/// Files inside the AC package, relative to its root (also copied by `assets::sync`).
+pub const PKG_FILES: &[(&str, &str)] = &[
         ("omni", r"DevicePlugin\Assets\Omni Receiver_1.png"),
         ("mb_line", r"ArmouryCrate.Console.Uwp.CommonControl\Assets\ROG\06_Devices\ac_device default_img_motherboard.png"),
         ("gpu_line", r"ArmouryCrate.Console.Uwp.CommonControl\Assets\ROG\06_Devices\ac_device default_img_graphic card.png"),
@@ -60,13 +107,7 @@ fn tile_sources() -> Vec<(&'static str, Vec<PathBuf>)> {
         ("theme_light", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_settings_img_lighttheme.png"),
         ("theme_sys", r"ArmouryCrate.Console.Uwp.Core\Assets\ac_settings_img_follow system.png"),
         ("ac_logo", r"ArmouryCrate.Console.Uwp.Core\Assets\AC Logo.png"),
-    ] {
-        if let Some(p) = crate::icons::package_file(rel) {
-            v.push((key, vec![p]));
-        }
-    }
-    v
-}
+];
 
 pub fn spawn_loader(max_w: u32) -> Receiver<Loaded> {
     let (tx, rx) = mpsc::channel();

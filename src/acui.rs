@@ -54,7 +54,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     }
     let icons_file = if fonts.join("SegoeIcons.ttf").exists() { "SegoeIcons.ttf" } else { "segmdl2.ttf" };
     add("icons", fonts.join(icons_file), FontFamily::Name("icons".into()), true);
-    match icons::package_file(r"ArmouryCrate.Console.Uwp.CommonControl\ROGFonts-Regular_0.ttf") {
+    match icons::package_file(crate::assets::FONT) {
         Some(p) => {
             add("rog", p, FontFamily::Name("rog".into()), true);
         }
@@ -99,7 +99,12 @@ pub fn f_icon(px: f32) -> FontId {
 /// The 38 two-layer 24x24 sidebar glyph paths compiled into ArmouryCrate.dll.
 /// Extracted once per AC version and cached in %APPDATA%\GearHub.
 pub fn nav_paths() -> Option<Vec<String>> {
-    let root = icons::ac_root()?;
+    let Some(root) = icons::ac_root() else {
+        // AC uninstalled: use the copy saved by `assets::sync`
+        let t = std::fs::read_to_string(crate::assets::nav_file()?).ok()?;
+        let v: Vec<String> = t.lines().map(str::to_owned).collect();
+        return (v.len() >= 34).then_some(v);
+    };
     let ver = root.file_name()?.to_string_lossy().split('_').nth(1).unwrap_or("x").to_string();
     let cache = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("GearHub").join(format!("acnav-{ver}.txt")));
     if let Some(t) = cache.as_ref().and_then(|c| std::fs::read_to_string(c).ok()) {
@@ -671,7 +676,7 @@ pub fn wrap_text(ui: &mut egui::Ui, t: &str, px: f32, col: Color32, width: f32) 
 /// `C:\Program Files (x86)\ASUS\ArmouryDevice\View\<device key>\resources`
 /// with content-hashed file names (`p711_pic-ecad2.svg`). Find one by prefix.
 pub fn device_view_file(device_key: &str, prefix: &str) -> Option<PathBuf> {
-    let dir = PathBuf::from(r"C:\Program Files (x86)\ASUS\ArmouryDevice\View").join(device_key).join("resources");
+    let dir = crate::assets::view_resources(device_key);
     std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
         p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&format!("{prefix}-")) || n == prefix)
     })

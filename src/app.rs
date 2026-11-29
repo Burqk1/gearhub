@@ -543,6 +543,8 @@ impl GearHubApp {
         if start_visible {
             let _ = cmd_tx.send(Cmd::Fast(true));
         }
+        // keep a local copy of the AC artwork so the UI survives uninstalling AC
+        thread::spawn(crate::assets::sync);
 
         let menu = Menu::new();
         let open = MenuItem::new("GearHub'ı aç", true, None);

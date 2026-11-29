@@ -2,6 +2,7 @@
 
 mod aio;
 mod app;
+mod assets;
 mod config;
 mod control;
 mod devices;

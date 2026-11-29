@@ -14,6 +14,9 @@ const PKG_SUFFIX: &str = "_x64__qmba6cd70vzyy";
 pub fn ac_root() -> Option<&'static PathBuf> {
     static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
     ROOT.get_or_init(|| {
+        if crate::assets::ac_hidden() {
+            return None;
+        }
         let key = r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
         let out = crate::worker::hidden("reg", &["query", key])?;
         let mut best: Option<String> = None;
@@ -32,7 +35,7 @@ pub fn ac_root() -> Option<&'static PathBuf> {
 /// `cat` is one of AC's icon folders, e.g. "02_Device icon"; `name` without the
 /// state suffix, e.g. "ac_device_keyboard".
 pub fn svg_path(cat: &str, name: &str) -> Option<PathBuf> {
-    let p = ac_root()?
+    let p = crate::assets::pkg_root()?
         .join(r"ArmouryCrate.Console.Uwp.CommonControl\Assets\Twentieth")
         .join(cat)
         .join(format!("{name}_n.svg"));
@@ -40,7 +43,7 @@ pub fn svg_path(cat: &str, name: &str) -> Option<PathBuf> {
 }
 
 pub fn package_file(rel: &str) -> Option<PathBuf> {
-    let p = ac_root()?.join(rel);
+    let p = crate::assets::pkg_root()?.join(rel);
     p.exists().then_some(p)
 }
 
