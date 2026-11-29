@@ -175,6 +175,9 @@ Output: `target\release\gearhub.exe`. The release profile uses LTO and `strip`; 
 1. Copy `gearhub.exe` to `%LOCALAPPDATA%\GearHub\`.
 2. Open the app and turn on **Settings → General Settings → Start with Windows**. This adds a `gearhub.exe tray` entry under `HKCU\...\CurrentVersion\Run`.
 3. Armoury Crate and the Corsair service try to write to the devices at the same time. Close them while using GearHub.
+4. Windows 11 puts new tray icons in the hidden overflow (the **^** arrow), so GearHub can be running without showing on the taskbar. To keep it visible: **Settings → Personalization → Taskbar → Other system tray icons → GearHub: On**.
+
+At logon GearHub waits for the taskbar to be ready before it starts. If the window fails to start, it relaunches itself up to three times. Every start, exit and error is written to `%APPDATA%\GearHub\gearhub.log`.
 
 To update: quit GearHub from the tray, copy the new `gearhub.exe` to the same place and start it again.
 
@@ -240,6 +243,7 @@ Command-line output is only visible when run from a console (cmd, Git Bash).
 | `%APPDATA%\GearHub\config.txt` | Fan profile, pump mode, start page, rendering style |
 | `%APPDATA%\GearHub\devstate.txt` | Values the device cannot report: keyboard key remaps, OLED on/brightness |
 | `%APPDATA%\GearHub\battery.txt` | Last known battery levels (for the tray) |
+| `%APPDATA%\GearHub\gearhub.log` | Start, exit and error log (rotated at 256 KB) |
 | `%APPDATA%\GearHub\acnav-<version>.txt` | Cache of menu icons extracted from Armoury Crate |
 | `%LOCALAPPDATA%\GearHub\gearhub.exe` | Recommended install location |
 

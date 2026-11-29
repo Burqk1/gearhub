@@ -550,13 +550,25 @@ impl GearHubApp {
         let _ = menu.append(&open);
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&quit);
-        let tray = TrayIconBuilder::new()
-            .with_menu(Box::new(menu))
-            .with_menu_on_left_click(false)
-            .with_tooltip("GearHub")
-            .with_icon(tray_icon_for(None))
-            .build()
-            .expect("tray icon");
+        // At logon the shell may not accept the icon yet: retry for ~30 s.
+        let mut tries = 0;
+        let tray = loop {
+            match TrayIconBuilder::new()
+                .with_menu(Box::new(menu.clone()))
+                .with_menu_on_left_click(false)
+                .with_tooltip("GearHub")
+                .with_icon(tray_icon_for(None))
+                .build()
+            {
+                Ok(t) => break t,
+                Err(e) if tries < 30 => {
+                    tries += 1;
+                    crate::log(&format!("tray icon not ready ({e}), retry {tries}"));
+                    thread::sleep(std::time::Duration::from_secs(1));
+                }
+                Err(e) => panic!("tray icon: {e}"),
+            }
+        };
 
         let (tray_tx, tray_rx) = mpsc::channel::<TrayMsg>();
         {

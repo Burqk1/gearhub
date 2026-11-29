@@ -35,6 +35,42 @@ fn aio_quiet() -> Result<()> {
     aio::print_status(&api)
 }
 
+/// Append one line to `%APPDATA%\GearHub\gearhub.log` (rotated at 256 KB).
+/// The window build has no console, so this is the only trace of a failed
+/// start at logon.
+pub fn log(msg: &str) {
+    use std::io::Write;
+    let Some(dir) = std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join("GearHub")) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let p = dir.join("gearhub.log");
+    if std::fs::metadata(&p).map_or(false, |m| m.len() > 256 * 1024) {
+        let _ = std::fs::rename(&p, dir.join("gearhub.old.log"));
+    }
+    let mut st = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut st) };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        let _ = writeln!(f, "{:04}-{:02}-{:02} {:02}:{:02}:{:02} [{}] {msg}", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, std::process::id());
+    }
+}
+
+/// At logon the Run key can fire before the taskbar and GPU driver are fully
+/// up. Wait (max ~60 s) for the taskbar window, then a short settle delay.
+fn wait_for_desktop() {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+    let uptime = Duration::from_millis(unsafe { GetTickCount64() });
+    if uptime > Duration::from_secs(180) {
+        return;
+    }
+    let class: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
+    let start = std::time::Instant::now();
+    while unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) }.is_null() && start.elapsed() < Duration::from_secs(60) {
+        thread::sleep(Duration::from_millis(500));
+    }
+    thread::sleep(Duration::from_secs(5));
+    log(&format!("logon start: uptime {} s, waited {} ms for the desktop", uptime.as_secs(), start.elapsed().as_millis()));
+}
+
 /// Only one instance at a time.
 fn already_running() -> bool {
     let name: Vec<u16> = "Local\\GearHubTray\0".encode_utf16().collect();
@@ -349,6 +385,12 @@ fn main() {
         return;
     }
 
+    std::panic::set_hook(Box::new(|info| log(&format!("panic: {info}"))));
+    // `--retry N`: relaunched after a failed start; let the old copy exit first
+    let attempt: u32 = args.iter().position(|a| a == "--retry").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok()).unwrap_or(0);
+    if attempt > 0 {
+        thread::sleep(Duration::from_secs(5));
+    }
     if already_running() {
         // started again by hand: ask the running copy to show its window
         if !has("tray") {
@@ -366,6 +408,10 @@ fn main() {
     }
     // "tray" = started by Windows at logon: stay hidden in the tray.
     let start_visible = !has("tray");
+    log(&format!("start {} {}", env!("CARGO_PKG_VERSION"), args.join(" ")));
+    if !start_visible {
+        wait_for_desktop();
+    }
     let icon = egui::IconData { rgba: app::icon_rgba(egui::Color32::from_rgb(70, 150, 255), 64), width: 64, height: 64 };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -377,5 +423,21 @@ fn main() {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    let _ = eframe::run_native("GearHub", options, Box::new(move |cc| Ok(Box::new(app::GearHubApp::new(cc, start_visible)))));
+    match eframe::run_native("GearHub", options, Box::new(move |cc| Ok(Box::new(app::GearHubApp::new(cc, start_visible))))) {
+        Ok(()) => log("exit"),
+        Err(e) => {
+            log(&format!("window failed to start: {e}"));
+            // the event loop cannot be created twice in one process: relaunch instead
+            if attempt < 3 {
+                if let Ok(exe) = std::env::current_exe() {
+                    let mut a: Vec<String> = if start_visible { vec![] } else { vec!["tray".into()] };
+                    a.extend(["--retry".into(), (attempt + 1).to_string()]);
+                    match std::process::Command::new(exe).args(&a).spawn() {
+                        Ok(_) => log(&format!("relaunched (attempt {})", attempt + 1)),
+                        Err(e) => log(&format!("relaunch failed: {e}")),
+                    }
+                }
+            }
+        }
+    }
 }
