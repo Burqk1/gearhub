@@ -24,6 +24,8 @@ pub enum Cmd {
     Headset(HeadsetOp),
     /// Keyboard write (verified on AZOTH via OMNI), followed by a read-back.
     Keyboard(KbOp),
+    /// DELTA II microphone effects in the Fortemedia APO (not HID), followed by a read-back.
+    MicFx(crate::micfx::MicOp),
     /// Read firmware versions (`12 00`, read-only) and check ASUS for newer
     /// ones in the background. Never downloads or writes firmware.
     Firmware,
@@ -334,6 +336,8 @@ pub struct Snapshot {
     pub hs_err: String,
     pub kb_cfg: Option<KbCfg>,
     pub kb_err: String,
+    pub mic: Option<crate::micfx::MicFx>,
+    pub mic_err: String,
     pub updated: Option<Instant>,
 }
 
@@ -407,6 +411,17 @@ pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
             Ok(Cmd::Fast(f)) => {
                 fast = f;
                 force_battery = f;
+            }
+            Ok(Cmd::MicFx(op)) => {
+                match crate::micfx::apply(op) {
+                    Ok(m) => {
+                        snap.mic = Some(m);
+                        snap.mic_err.clear();
+                    }
+                    Err(e) => snap.mic_err = format!("{e:#}"),
+                }
+                shared.publish(&snap);
+                continue;
             }
             Ok(Cmd::Firmware) => {
                 let _ = api.refresh_devices();

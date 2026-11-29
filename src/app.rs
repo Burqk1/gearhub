@@ -108,6 +108,8 @@ pub struct GearHubApp {
     kb_req: bool,
     /// firmware versions + ASUS check requested for this visit
     fw_req: bool,
+    /// microphone effects (Fortemedia APO) read requested for this visit
+    mic_req: bool,
 }
 
 #[path = "acpages.rs"]
@@ -673,6 +675,7 @@ impl GearHubApp {
             hs_req: false,
             kb_req: false,
             fw_req: false,
+            mic_req: false,
         }
     }
 

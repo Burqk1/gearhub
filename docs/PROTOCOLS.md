@@ -142,3 +142,20 @@ Published versions (`src/fwcheck.rs`), no download:
 - An HTTP range request for the last 32 KB of that zip returns its central directory. Image names carry the firmware version: `P711_MOUSE_V03_00_10.bin`, `OMNI_RECEIVER_V07_00_02.bin`, `M701_KEYBOARD_V04_00_13.bin`, `OMNI_RECEIVER_V06_00_25.bin`.
 - `ROG DELTA II` returns `Status: FAIL` for every model name tried; ASUS publishes no standalone firmware for it. The GLADIUS III's own receiver firmware is not in any package.
 - Armoury Crate's own update channel (`rog-live-service.asus.com/service/update2`, Omaha protocol with per-machine IDs) is for AC software components and is not used.
+
+## DELTA II audio effects in Windows APOs (2026-11-30)
+Not HID. Registered on the DELTA II 2.4 GHz endpoints (`MMDevices\Audio\{Render,Capture}\{id}\FxProperties`):
+- Render: Savitech "LHDC-X ASUS USB APO" (`LhdcXAsusUsbApo.dll`, stream + mode effect), driver extension 0.39.0.11.
+- Capture: Fortemedia "FMUSBAPOMFX" (`fmapo_usb64.dll`), driver 12.1.6003.6125, plus the `FMUSBAPOService` Windows service.
+Both are WHCP-signed driver extensions; Armoury Crate's uninstall tool does not reference them.
+
+### Fortemedia (microphone) — implemented in `src/micfx.rs`
+`FMAPOCTLAPI.dll` (x64, from AC `AudioSDK\AudioAgent\x64`), C exports, UTF-16 strings. Signatures come from the P/Invoke metadata of AC's `ForteMicRpcClient.dll`.
+- Connect: `SelectRpcConnectedTable(1)` → `init()` → poll `Is_now_Rpc_init_ok()` (asynchronous, < 1 s). Table 0 does not connect.
+- Per endpoint: `native_initEndpoint(ep)`, `UpdateSupportProperty(ep)` (returns 1 when supported). `ep` = `{0.0.1.00000000}.{capture endpoint GUID}`.
+- `ForteMicAsusNoiseGateOnOff_get(ep)` / `_set(ep, 0|1)`, `ForteMicAsusNoiseGateLevel_get_0_100(ep, &lv)` / `_set_0_100(ep, lv)`; same for `PerfectVoice`. Setters return 1 on success.
+- Verified: noise gate on→off→on and level 63→40/45→63 written, read back and restored (CLI and UI).
+- AC's saved UI file (`ProgramData\ASUS\Framework\AudioSDK\p6906\sp_*_config.xml`) said both were off while the APO reported them on; the APO read-back is authoritative.
+
+### Savitech (headset sound) — not implemented yet
+Control engine `Savitech3darEngineApo.dll` is embedded as a resource in AC's .NET `LHDCX_ASUS_DLL.dll` and is **x86 only** (1.23.60.100), so a 64-bit process cannot load it. Exports include `Savitech_SetCompBassGain(double)`, `Savitech_SetUserDrcCompressor(u32)`, `Savitech_SetVoiceClarityLevel(double)`, `Savitech_SetReverbActivateRoomType(int)`, `Savitech_SetHrirCoefMode(int)`, `Savitech_InitialDependencyResource()`. The engine writes the endpoint's device property store; the APO watches it. A small 32-bit helper process is the planned route.

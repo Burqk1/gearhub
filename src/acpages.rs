@@ -87,6 +87,7 @@ impl GearHubApp {
         }
         if self.page != Page::Device(Dev::Headset) {
             self.hs_req = false;
+            self.mic_req = false;
         }
         if self.page != Page::Device(Dev::Keyboard) {
             self.kb_req = false;

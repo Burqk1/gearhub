@@ -1001,16 +1001,46 @@ impl GearHubApp {
         use crate::worker::HeadsetOp;
         let audio = self.shared.snap.lock().unwrap().hs_cfg.as_ref().and_then(|c| c.audio);
         let live = audio.is_some();
+        use crate::micfx::MicOp;
         self.top_buttons(ui, d, &["Sıfırla"]);
-        for (k, t, desc) in [("mic_ng", "Gürültü Geçidi", "Net oyun içi iletişim için gürültüleri filtreleme"), ("mic_pv", "Mükemmel Ses", "Net iletişim sağlamak için vokal sesi artırma")] {
-            let kk: &'static str = if k == "mic_ng" { "mic_ng" } else { "mic_pv" };
-            let mut on = false;
+        // Noise Gate / Perfect Voice live in the Fortemedia APO (micfx.rs), not the headset
+        if !self.mic_req {
+            self.mic_req = true;
+            let _ = self.cmd.send(Cmd::MicFx(MicOp::Read));
+        }
+        let (mic, mic_err) = {
+            let s = self.shared.snap.lock().unwrap();
+            (s.mic, s.mic_err.clone())
+        };
+        let released = !ui.input(|i| i.pointer.primary_down());
+        for (key, t, desc) in [("mic_ng", "Gürültü Geçidi", "Net oyun içi iletişim için gürültüleri filtreleme"), ("mic_pv", "Mükemmel Ses", "Net iletişim sağlamak için vokal sesi artırma")] {
+            let ng = key == "mic_ng";
+            let (mut on, level) = mic.map_or((false, 0), |m| if ng { (m.noise_gate, m.noise_gate_level) } else { (m.perfect_voice, m.perfect_voice_level) });
+            // while dragging, show the local value; write it to the APO on release
+            let mut v = self.texts.get(key).and_then(|s| s.parse::<f32>().ok()).unwrap_or(level as f32 / 100.0);
+            let (mut toggled, mut moved) = (false, false);
             card_row(ui, t, Some(desc), |ui| {
-                ac_toggle(ui, &mut on, false);
+                toggled = ac_toggle(ui, &mut on, mic.is_some());
                 ui.add_space(18.0);
-                let mut v = 0.0;
-                red_slider(ui, kk, &mut v, 200.0, false);
+                moved = red_slider(ui, key, &mut v, 200.0, mic.is_some() && on);
+                label(ui, &format!("{}", (v * 100.0).round() as u8), f_reg(13.0), acui::TEXT2);
             });
+            if toggled {
+                let _ = self.cmd.send(Cmd::MicFx(if ng { MicOp::NoiseGate(on) } else { MicOp::PerfectVoice(on) }));
+            }
+            if moved {
+                self.texts.insert(key, v.to_string());
+            }
+            if released && self.texts.contains_key(key) {
+                self.texts.remove(key);
+                let lv = (v * 100.0).round() as u8;
+                if lv != level {
+                    let _ = self.cmd.send(Cmd::MicFx(if ng { MicOp::NoiseGateLevel(lv) } else { MicOp::PerfectVoiceLevel(lv) }));
+                }
+            }
+        }
+        if !mic_err.is_empty() {
+            ui.label(RichText::new(&mic_err).font(f_reg(12.0)).color(Color32::from_rgb(0xFF, 0x5A, 0x5A)));
         }
         let mut nr = audio.map_or(false, |a| a.nr_on);
         let lvl = audio.map_or(1, |a| a.nr as usize).min(2);
@@ -1027,7 +1057,7 @@ impl GearHubApp {
             let _ = self.cmd.send(Cmd::Headset(HeadsetOp::NoiseReduction(nr, new_lvl.unwrap_or(lvl) as u8)));
         }
         let note = if live {
-            "Gürültü azaltma kulaklığa anında uygulanır. Gürültü Geçidi ve Mükemmel Ses AC ses sürücüsü efektleridir; GearHub'da yoktur."
+            "Gürültü azaltma kulaklığa anında uygulanır. Gürültü Geçidi ve Mükemmel Ses, Windows ses motorundaki Fortemedia işlemcisinde çalışır; GearHub onları Fortemedia servisi üzerinden ayarlar."
         } else {
             "Kulaklık ayarları okunuyor... (kulaklığın açık olduğundan emin olun)"
         };

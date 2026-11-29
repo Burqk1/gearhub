@@ -14,6 +14,7 @@ mod fwcheck;
 mod games;
 mod hid;
 mod images;
+mod micfx;
 mod probe;
 mod worker;
 
@@ -105,6 +106,20 @@ fn main() {
                         println!("geri okunan: {:?}", h.set_sleep(m)?);
                     }
                     Some("audio") => println!("{:?}", h.read_audio()?),
+                    // microphone effects in the Fortemedia APO (micfx.rs)
+                    Some(w @ ("mic" | "ng" | "pv")) => {
+                        use micfx::MicOp;
+                        println!("once: {:?}", micfx::apply(MicOp::Read)?);
+                        if w != "mic" {
+                            let on = a.get(3).map(String::as_str) != Some("off");
+                            let ng = w == "ng";
+                            println!("geri okunan: {:?}", micfx::apply(if ng { MicOp::NoiseGate(on) } else { MicOp::PerfectVoice(on) })?);
+                            if let Some(lv) = a.get(4) {
+                                let lv: u8 = lv.parse()?;
+                                println!("geri okunan: {:?}", micfx::apply(if ng { MicOp::NoiseGateLevel(lv) } else { MicOp::PerfectVoiceLevel(lv) })?);
+                            }
+                        }
+                    }
                     Some("eqon") => {
                         let on = a.get(3).map(String::as_str) == Some("on");
                         println!("once: {:?}", h.read_audio()?);

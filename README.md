@@ -101,7 +101,17 @@ The keyboard does not report key remaps or OLED on/brightness values. GearHub st
 | Sidetone | `41 11`, `61 11` | Written, not tested |
 | Microphone noise reduction (3 levels) | `41 02`, `41 10` | Written, not tested |
 
-Bass boost, compressor, virtual surround, Noise Gate and Perfect Voice in Armoury Crate run in ASUS's Windows audio driver, not in the headset. GearHub does not provide them. The equalizer runs in the headset's own hardware, so it stays active even when GearHub is closed.
+The equalizer runs in the headset's own hardware, so it stays active even when GearHub is closed.
+
+The other audio effects are not in the headset. They run in two audio processing objects (APOs) that Windows loads into its audio engine, installed with the headset's driver:
+
+| Effect | Runs in | GearHub |
+|---|---|---|
+| Noise Gate (on/off, 0–100) | Fortemedia microphone APO | Verified |
+| Perfect Voice (on/off, 0–100) | Fortemedia microphone APO | Written and read back |
+| Bass boost, compressor, voice clarity, reverb, virtual surround | Savitech LHDC-X APO | Not yet (needs a 32-bit helper) |
+
+GearHub sets the microphone effects through Fortemedia's own control library (`FMAPOCTLAPI.dll`), the same one Armoury Crate uses. It talks to the "Fortemedia USBAPO Control Service". The library is not in this repository. GearHub reads it from the installed Armoury Crate and keeps a local copy in `%APPDATA%\GearHub\assets\vendor\`, so the effects keep working after Armoury Crate is uninstalled.
 
 The 8 bands Armoury Crate shows (125 Hz – 16 kHz) are bands 2–9 of the device's 10 bands. The 32 and 64 Hz bands are left untouched.
 
@@ -234,6 +244,9 @@ gearhub hs eqon <on|off>
 gearhub hs eq <10 gains, 0..100>
 gearhub hs sidetone <on|off> <0-20>
 gearhub hs nr <on|off> <0-2>
+gearhub hs mic                Microphone effects (Fortemedia APO)
+gearhub hs ng <on|off> [0-100]   Noise Gate
+gearhub hs pv <on|off> [0-100]   Perfect Voice
 ```
 
 Command-line output is only visible when run from a console (cmd, Git Bash).

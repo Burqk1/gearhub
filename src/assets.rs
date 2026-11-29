@@ -88,7 +88,8 @@ fn copy_tree(src: &Path, dst: &Path) -> (usize, u64) {
 /// Refresh the local copy while Armoury Crate is installed. Runs in the background.
 pub fn sync() {
     let (Some(root), Some(out)) = (crate::icons::ac_root(), dir()) else { return };
-    let version = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // bump the suffix when the set of copied files changes
+    let version = format!("{} v2", root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let marker = out.join("source.txt");
     if std::fs::read_to_string(&marker).is_ok_and(|v| v.trim() == version) {
         return;
@@ -111,6 +112,9 @@ pub fn sync() {
         let b = copy(&src, &out.join(rel));
         add((usize::from(b > 0), b));
     }
+    // vendor audio-effect libraries (see micfx.rs): needed once AC is gone
+    let b = copy(&crate::micfx::ac_dll(), &out.join(crate::micfx::VENDOR_COPY));
+    add((usize::from(b > 0), b));
     if let (Some(v), Some(f)) = (crate::acui::nav_paths(), nav_file()) {
         let _ = std::fs::write(f, v.join("\n"));
     }
