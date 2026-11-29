@@ -420,6 +420,7 @@ fn main() {
             .with_inner_size([1552.0, 800.0])
             .with_min_inner_size([980.0, 640.0])
             .with_visible(start_visible)
+            .with_decorations(false)
             .with_icon(icon),
         renderer: eframe::Renderer::Glow,
         ..Default::default()

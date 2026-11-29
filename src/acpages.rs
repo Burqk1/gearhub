@@ -58,9 +58,13 @@ impl GearHubApp {
             .exact_size(w)
             .resizable(false)
             .frame(egui::Frame::new().fill(acui::SIDE_BG))
-            .show(ui, |ui| self.ac_sidebar(ui));
+            .show(ui, |ui| {
+                self.title_bar(ui, false);
+                self.ac_sidebar(ui)
+            });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(acui::CONTENT_BG)).show(ui, |ui| {
             self.paint_background(ui);
+            self.title_bar(ui, true);
             egui::Frame::new().inner_margin(Margin { left: 36, right: 40, top: 22, bottom: 16 }).show(ui, |ui| {
                 egui::ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| match self.page {
                     Page::Dashboard => self.ac_pano(ui, s),
@@ -77,6 +81,7 @@ impl GearHubApp {
                 });
             });
         });
+        self.edge_resize(ui);
         if self.page != Page::Device(Dev::Mouse) {
             self.mouse_req = false;
         }
@@ -94,6 +99,95 @@ impl GearHubApp {
         if idx != self.cfg.last_page {
             self.cfg.last_page = idx;
             config::save(&self.cfg);
+        }
+    }
+
+    /// Our own title bar (the window has no OS decorations), so the sidebar and
+    /// the content run up to the top edge like Armoury Crate. The sidebar half
+    /// shows the logo and name; the content half carries the window buttons.
+    /// The whole strip drags the window; double-click maximizes.
+    fn title_bar(&mut self, ui: &mut egui::Ui, buttons: bool) {
+        const H: f32 = 32.0;
+        const BW: f32 = 46.0;
+        let ctx = ui.ctx().clone();
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), H), Sense::hover());
+        let btn_w = if buttons { BW * 3.0 } else { 0.0 };
+        let drag_rect = Rect::from_min_max(r.min, Pos2::new(r.right() - btn_w, r.bottom()));
+        let drag = ui.interact(drag_rect, ui.scope_id().with(("titlebar", buttons)), Sense::click_and_drag());
+        if drag.double_clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+        } else if drag.drag_started_by(egui::PointerButton::Primary) {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        if !buttons {
+            if !self.img.contains_key("logo") {
+                let ci = egui::ColorImage::from_rgba_unmultiplied([32, 32], &crate::app::logo_rgba(32, None));
+                self.img.insert("logo", ctx.load_texture("logo", ci, egui::TextureOptions::LINEAR));
+            }
+            let icon = Rect::from_center_size(Pos2::new(r.left() + 24.0, r.center().y), Vec2::splat(16.0));
+            if let Some(t) = self.img.get("logo") {
+                ui.painter().image(t.id(), icon, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            }
+            if !self.collapsed {
+                ui.painter().text(Pos2::new(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, "GearHub", f_reg(12.5), acui::TEXT2);
+            }
+            return;
+        }
+        // minimize, maximize/restore, close (Segoe Fluent glyphs, Windows 11 sizes)
+        let glyphs = [("\u{E921}", 0), ("\u{E922}", 1), ("\u{E8BB}", 2)];
+        for (i, (g, kind)) in glyphs.into_iter().enumerate() {
+            let br = Rect::from_min_size(Pos2::new(r.right() - BW * (3 - i) as f32, r.top()), Vec2::new(BW, H));
+            let resp = ui.interact(br, ui.scope_id().with(("winbtn", kind)), Sense::click());
+            let close = kind == 2;
+            if resp.hovered() {
+                let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C) } else { Color32::from_white_alpha(18) };
+                ui.painter().rect_filled(br, 0.0, fill);
+            }
+            let glyph = if kind == 1 && maximized { "\u{E923}" } else { g };
+            let col = if close && resp.hovered() { Color32::WHITE } else { acui::TEXT };
+            ui.painter().text(br.center(), Align2::CENTER_CENTER, glyph, f_icon(10.0), col);
+            if resp.clicked() {
+                match kind {
+                    0 => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+                    1 => ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized)),
+                    // like the old OS close button: hide to the tray, keep running
+                    _ => self.set_mode(&ctx, Mode::Hidden),
+                }
+            }
+        }
+    }
+
+    /// Resize from the window edges, since the window has no OS frame.
+    fn edge_resize(&self, ui: &egui::Ui) {
+        use egui::viewport::ResizeDirection as D;
+        let ctx = ui.ctx();
+        if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+            return;
+        }
+        let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+        let r = ctx.content_rect();
+        const M: f32 = 6.0;
+        let (l, rt, t, b) = (p.x - r.left() < M, r.right() - p.x < M, p.y - r.top() < M, r.bottom() - p.y < M);
+        let dir = match (l, rt, t, b) {
+            (true, _, true, _) => D::NorthWest,
+            (_, true, true, _) => D::NorthEast,
+            (true, _, _, true) => D::SouthWest,
+            (_, true, _, true) => D::SouthEast,
+            (true, ..) => D::West,
+            (_, true, ..) => D::East,
+            (_, _, true, _) => D::North,
+            (_, _, _, true) => D::South,
+            _ => return,
+        };
+        ctx.set_cursor_icon(match dir {
+            D::North | D::South => egui::CursorIcon::ResizeVertical,
+            D::East | D::West => egui::CursorIcon::ResizeHorizontal,
+            D::NorthWest | D::SouthEast => egui::CursorIcon::ResizeNwSe,
+            D::NorthEast | D::SouthWest => egui::CursorIcon::ResizeNeSw,
+        });
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
         }
     }
 

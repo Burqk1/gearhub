@@ -137,6 +137,11 @@ fn dark_titlebar() -> bool {
         DwmSetWindowAttribute(hwnd, 35, &col as *const u32 as _, 4);
         let txt: u32 = 0x00F2_F2F2;
         DwmSetWindowAttribute(hwnd, 36, &txt as *const u32 as _, 4);
+        // no OS frame: ask DWM for Windows 11 rounded corners and the drop shadow
+        let round: i32 = 2; // DWMWCP_ROUND
+        DwmSetWindowAttribute(hwnd, 33, &round as *const i32 as _, 4);
+        let m = windows_sys::Win32::UI::Controls::MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 };
+        windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea(hwnd, &m);
     }
     true
 }
@@ -698,7 +703,8 @@ impl GearHubApp {
                 let size = Vec2::new(1552.0, 866.0).min(Vec2::new(wa.width() / ppp - 16.0, wa.height() / ppp - 48.0));
                 let pos = Pos2::new((wa.center().x / ppp - size.x / 2.0).max(0.0), (wa.center().y / ppp - size.y / 2.0).max(0.0));
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
-                ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
+                // GearHub draws its own title bar (acpages::title_bar)
+                ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
                 if self.mode != Mode::Full {
                     ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
                     ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
