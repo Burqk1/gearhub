@@ -9,6 +9,7 @@ mod gpu;
 mod icons;
 mod sys;
 mod acui;
+mod fwcheck;
 mod games;
 mod hid;
 mod images;
@@ -46,7 +47,7 @@ fn already_running() -> bool {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |s: &str| args.iter().any(|a| a == s);
-    let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v") || has("batt") || has("navicons") || has("svgpng") || has("mouse") || has("kb") || has("hs");
+    let cli = has("probe") || has("aio") || has("aio-quiet") || has("-v") || has("batt") || has("navicons") || has("svgpng") || has("mouse") || has("kb") || has("hs") || has("fw");
 
     if cli {
         unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
@@ -292,6 +293,39 @@ fn main() {
                 }
                 None => Err(anyhow::anyhow!("AC paketi / ikon yollari bulunamadi")),
             }
+        } else if has("fw") {
+            // Read-only: device versions (12 00) + what ASUS publishes. Never downloads firmware.
+            (|| -> Result<()> {
+                use fwcheck::Part;
+                let api = hidapi::HidApi::new()?;
+                let s = |r: Result<fwcheck::Vers>| Some(r.map_err(|e| format!("{e:#}")));
+                let [m, k, h] = fwcheck::check_all();
+                let st = fwcheck::FwState {
+                    mouse: s(control::mouse::Mouse::open(&api).and_then(|d| d.read_versions())),
+                    keyboard: s(control::keyboard::Keyboard::open(&api).and_then(|d| d.read_versions())),
+                    headset: s(control::headset::Headset::open(&api).and_then(|d| d.read_versions())),
+                    mouse_pkg: Some(m),
+                    kb_pkg: Some(k),
+                    hs_pkg: Some(h),
+                    ..Default::default()
+                };
+                for (name, p) in [("GLADIUS III fare", Part::Mouse), ("GLADIUS III alicisi", Part::MouseReceiver), ("AZOTH klavye", Part::Keyboard), ("OMNI alicisi", Part::Omni), ("DELTA II kulaklik", Part::Headset)] {
+                    let inst = match st.installed(p) {
+                        Some(Ok(Some(v))) => v.to_string(),
+                        Some(Err(e)) => e,
+                        _ => "-".into(),
+                    };
+                    let publ = match st.published(p) {
+                        Some(Ok(Some((v, pkg)))) => format!("{v} ({} {}, {})", pkg.title, pkg.version, pkg.date),
+                        Some(Ok(None)) => "-".into(),
+                        Some(Err(e)) => e,
+                        None => "?".into(),
+                    };
+                    println!("{name:<20} cihazda: {inst:<14} ASUS: {publ}\n{:<20} -> {}", "", st.verdict(p).text());
+                }
+                println!("\nNot: GearHub firmware indirmez veya yuklemez; yalnizca karsilastirir.");
+                Ok(())
+            })()
         } else if has("batt") {
             (|| -> Result<()> {
                 let mut api = hidapi::HidApi::new()?;

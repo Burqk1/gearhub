@@ -119,7 +119,7 @@ impl GearHubApp {
                         self.dset(d, "debounce", i);
                         self.preview_note(ui);
                     }
-                    _ => firmware_tab(ui),
+                    _ => self.firmware_tab(ui, &[("ROG AZOTH", fwcheck::Part::Keyboard), ("ROG OMNI RECEIVER", fwcheck::Part::Omni)], &fwcheck::KEYBOARD),
                 }
                 if !s.keyboard.map_or(false, |b| b.live) && !(s.kb_cfg.is_some() && s.kb_err.is_empty()) && tab != 5 && tab != 7 {
                     offline_overlay(ui, top, "Cihaz ayarlarını değiştirmeden önce, cihazınızın aktif olduğundan ve RF 2,4 GHz moduna ayarlandığından emin olun.\n\n1. Klavyeyi uyandırmak için bir tuşa basın.\n2. ROG Omni Alıcı'nın takılı olduğundan emin olun.");
@@ -138,7 +138,7 @@ impl GearHubApp {
                     2 => self.mouse_lighting(ui, s),
                     3 => self.mouse_calib(ui, d),
                     4 => self.mouse_power(ui, d, s.mouse.as_ref()),
-                    _ => firmware_tab(ui),
+                    _ => self.firmware_tab(ui, &[("ROG GLADIUS III WIRELESS AIMPOINT", fwcheck::Part::Mouse), ("2,4 GHz alıcısı", fwcheck::Part::MouseReceiver)], &fwcheck::MOUSE),
                 }
                 if !s.mouse.map_or(false, |b| b.live) && !(s.mouse_cfg.is_some() && s.mouse_err.is_empty()) && tab != 5 {
                     offline_overlay(ui, top, "Aygıt ayarlarınızı değiştirmeden önce farenizin açıldığından ve RF 2.4GHz moduna getirildiğinden emin olun.");
@@ -158,7 +158,7 @@ impl GearHubApp {
                     3 => self.hs_lighting(ui, s),
                     4 => self.hs_power(ui, s),
                     5 => gear_link(ui),
-                    _ => firmware_tab(ui),
+                    _ => self.firmware_tab(ui, &[("ROG DELTA II", fwcheck::Part::Headset)], &fwcheck::HEADSET),
                 }
             }
             Dev::Motherboard => {
@@ -235,7 +235,7 @@ impl GearHubApp {
                 if tab == 0 {
                     self.omni(ui, s);
                 } else {
-                    firmware_tab(ui);
+                    self.firmware_tab(ui, &[("ROG OMNI RECEIVER", fwcheck::Part::Omni)], &fwcheck::KEYBOARD);
                 }
             }
             Dev::Cooler => {
@@ -1803,11 +1803,59 @@ fn gear_link(ui: &mut egui::Ui) {
     });
 }
 
-fn firmware_tab(ui: &mut egui::Ui) {
-    ui.add_space(40.0);
-    card_row(ui, "Aygıt Yazılımı Güncellemesi", Some("GearHub aygıt yazılımı (firmware) yüklemez; cihazı bozma riskine karşı bu işlem bilerek kapalıdır. ASUS'un bağımsız güncelleme aracını veya Gear Link'i kullanın."), |ui| {
-        ac_button(ui, "Güncelle", false);
-    });
+pub(super) fn verdict_color(v: &fwcheck::Verdict) -> Color32 {
+    match v {
+        fwcheck::Verdict::Available(_) => acui::GOLD,
+        fwcheck::Verdict::UpToDate => acui::TEXT,
+        fwcheck::Verdict::Error(_) => Color32::from_rgb(0xFF, 0x1F, 0x5A),
+        _ => acui::TEXT2,
+    }
+}
+
+pub(super) fn open_url(url: &str) {
+    let _ = std::process::Command::new("explorer").arg(url).spawn();
+}
+
+impl GearHubApp {
+    /// Ask the worker for firmware versions + an ASUS check (once per visit, or forced).
+    pub(super) fn fw_request(&mut self, force: bool) {
+        if force || !self.fw_req {
+            self.fw_req = true;
+            let _ = self.cmd.send(Cmd::Firmware);
+        }
+    }
+
+    /// Installed vs. published firmware. Read-only: nothing is downloaded or written.
+    fn firmware_tab(&mut self, ui: &mut egui::Ui, parts: &[(&str, fwcheck::Part)], product: &fwcheck::Product) {
+        self.fw_request(false);
+        let fw = self.shared.fw.lock().unwrap().clone();
+        ui.add_space(30.0);
+        for (name, p) in parts {
+            let inst = match fw.installed(*p) {
+                Some(Ok(Some(v))) => v.to_string(),
+                Some(Ok(None)) => "—".into(),
+                Some(Err(e)) => e,
+                None => "okunuyor…".into(),
+            };
+            let latest = match fw.published(*p) {
+                Some(Ok(Some((v, pkg)))) => format!("ASUS'taki en son sürüm: {v}  ·  {} {}  ·  {}", pkg.title, pkg.version, pkg.date),
+                Some(Ok(None)) => "ASUS bunun için ayrı bir aygıt yazılımı yayınlamıyor.".into(),
+                Some(Err(e)) => e,
+                None => "ASUS denetleniyor…".into(),
+            };
+            let v = fw.verdict(*p);
+            card_row(ui, name, Some(&format!("Yüklü sürüm: {inst}\n{latest}")), |ui| label(ui, &v.text(), f_semi(14.0), verdict_color(&v)));
+        }
+        card_row(ui, "Aygıt Yazılımı Güncellemesi", Some("GearHub aygıt yazılımını indirmez ve yüklemez; yalnızca ASUS'ta yeni sürüm olup olmadığını denetler. Güncellemek için ASUS'un \"FW update\" aracını kullanın ve bu sırada GearHub'ı tepsiden kapatın."), |ui| {
+            if ac_button(ui, if fw.checking { "Denetleniyor…" } else { "Yeniden Denetle" }, !fw.checking) {
+                self.fw_request(true);
+            }
+            ui.add_space(10.0);
+            if ac_button(ui, "ASUS Sayfasını Aç", true) {
+                open_url(product.page);
+            }
+        });
+    }
 }
 
 /// AC's offline overlay: dims the page, red warning triangle + message.

@@ -124,3 +124,21 @@ Source of the AZOTH power commands: `ArmouryKbSDK.dll` (AC KeyboardSDK) maps its
 - DELTA II EQ (`41 03` on, `41 04` table, `41 06` band; read `12 21`), sidetone (`41 11`/`61 11`; read `12 24`, `12 19`) and mic noise reduction (`41 02`/`41 10`; read `41 20`) are allowed for the headset connection only, as exact 2-byte prefixes. `50 40` stays refused even if a device list names it. Not hardware-tested yet (headset off).
   - AC's 8 EQ bars (125 Hz–16 kHz) are firmware bands 2..9; bands 0 and 1 (32/64 Hz) are kept.
   - AC's profile and preset curves were taken from `View\6906`.
+
+## Firmware versions and update check (2026-11-29, read-only)
+All three read from the `12 00` reply; versions are little-endian BCD (`11 00 02` = 2.00.11).
+Each value was matched against what Armoury Crate logs for the same device (`ARMOURY CRATE Diagnosis\MouseSDK|KeyboardSDK|AudioSDK`).
+
+| Device | Main firmware | Receiver firmware | AC log |
+|---|---|---|---|
+| GLADIUS III (1A72) | P4..P6 → 3.00.05 | P14..P16 → 2.00.11 (its own 2.4 GHz receiver) | `rf_version` 3.00.05, `version` 2.00.11 |
+| AZOTH via OMNI (1ACE) | P11..P13 → 4.00.18 | P4..P6 → 7.00.08 (OMNI) | `version` 4.00.18, `dongle_version` 7.00.08 |
+| DELTA II (1AFA) | P8..P11 → 00.04.09.00 ("USB FW") | P4..P7 → 00.04.09.00 | `dongleVersion` / `USB FW` 00.04.09.00 |
+
+Which bytes are the device and which the receiver was confirmed by major-version family against ASUS's updater images (mouse `P711_MOUSE_V03_*`, OMNI `OMNI_RECEIVER_V07_*`, keyboard `M701_KEYBOARD_V04_*`).
+
+Published versions (`src/fwcheck.rs`), no download:
+- `GET https://www.asus.com/support/api/product.asmx/GetPDBIOS?website=global&model=<model>` lists the updater package (`Version` is the package version, e.g. 1.0.0.20, not a firmware version) and `DownloadUrl.Global` on `dlcdnets.asus.com`.
+- An HTTP range request for the last 32 KB of that zip returns its central directory. Image names carry the firmware version: `P711_MOUSE_V03_00_10.bin`, `OMNI_RECEIVER_V07_00_02.bin`, `M701_KEYBOARD_V04_00_13.bin`, `OMNI_RECEIVER_V06_00_25.bin`.
+- `ROG DELTA II` returns `Status: FAIL` for every model name tried; ASUS publishes no standalone firmware for it. The GLADIUS III's own receiver firmware is not in any package.
+- Armoury Crate's own update channel (`rog-live-service.asus.com/service/update2`, Omaha protocol with per-machine IDs) is for AC software components and is not used.

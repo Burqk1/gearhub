@@ -86,6 +86,10 @@ impl GearHubApp {
         if self.page != Page::Device(Dev::Keyboard) {
             self.kb_req = false;
         }
+        // re-check firmware when a device or the settings page is visited again
+        if !matches!(self.page, Page::Device(_) | Page::Settings) {
+            self.fw_req = false;
+        }
         let idx = page_index(self.page);
         if idx != self.cfg.last_page {
             self.cfg.last_page = idx;
@@ -990,38 +994,65 @@ impl GearHubApp {
     }
 
     fn settings_updates(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
-        ui.horizontal(|ui| {
-            ac_button(ui, "Güncellemeleri Denetle", false);
+        use fwcheck::Part;
+        self.fw_request(false);
+        let fw = self.shared.fw.lock().unwrap().clone();
+        let checked = fw.checked_at.and_then(|t| t.elapsed().ok()).map_or(String::new(), |d| match d.as_secs() / 60 {
+            0 => "  ·  Son denetim: az önce".into(),
+            m if m < 60 => format!("  ·  Son denetim: {m} dk önce"),
+            m => format!("  ·  Son denetim: {} sa önce", m / 60),
         });
-        ui.add_space(12.0);
-        card_row(ui, "Aygıt ve Bileşen", Some("GearHub aygıt yazılımı (firmware) yüklemez; güncellemeler için ASUS'un bağımsız güncelleme araçlarını kullanın."), |ui| {
-            ac_button(ui, "Tümünü Güncelle", false);
+        card_row(ui, "Aygıt ve Bileşen", Some(&format!("GearHub aygıt yazılımını indirmez ve yüklemez; yalnızca ASUS'ta yeni sürüm olup olmadığını denetler.{checked}")), |ui| {
+            if ac_button(ui, if fw.checking { "Denetleniyor…" } else { "Güncellemeleri Denetle" }, !fw.checking) {
+                self.fw_request(true);
+            }
         });
-        let fw = s.aio_fw.clone().unwrap_or_else(|| "—".into());
+        let ver = |p: Part| match fw.installed(p) {
+            Some(Ok(Some(v))) => v.to_string(),
+            Some(Err(e)) => e,
+            _ => "—".into(),
+        };
         let gver = env!("CARGO_PKG_VERSION");
-        let rows: Vec<(String, &str, String)> = vec![
-            ("GearHub".into(), "Application", gver.into()),
-            ("ROG MAXIMUS XI FORMULA".into(), "Motherboard", format!("BIOS {}", self.bios)),
-            ("TUF-RTX3080".into(), "VGA card", s.gpu.as_ref().map_or("—".into(), |g| g.name.clone())),
-            ("ROG OMNI RECEIVER".into(), "Dongle", "—".into()),
-            ("ROG DELTA II".into(), "Headset", "—".into()),
-            ("ROG GLADIUS III WIRELESS AIMPOINT".into(), "Mouse", "—".into()),
-            ("ROG AZOTH".into(), "Keyboard", "—".into()),
-            ("CORSAIR H100i PLATINUM".into(), "AIO", fw),
+        let rows: Vec<(String, &str, String, Option<fwcheck::Verdict>)> = vec![
+            ("GearHub".into(), "Application", gver.into(), None),
+            ("ROG MAXIMUS XI FORMULA".into(), "Motherboard", format!("BIOS {}", self.bios), None),
+            ("TUF-RTX3080".into(), "VGA card", s.gpu.as_ref().map_or("—".into(), |g| g.name.clone()), None),
+            ("ROG OMNI RECEIVER".into(), "Dongle", ver(Part::Omni), Some(fw.verdict(Part::Omni))),
+            ("ROG DELTA II".into(), "Headset", ver(Part::Headset), Some(fw.verdict(Part::Headset))),
+            ("ROG GLADIUS III WIRELESS AIMPOINT".into(), "Mouse", ver(Part::Mouse), Some(fw.verdict(Part::Mouse))),
+            ("ROG GLADIUS III alıcısı".into(), "Dongle", ver(Part::MouseReceiver), Some(fw.verdict(Part::MouseReceiver))),
+            ("ROG AZOTH".into(), "Keyboard", ver(Part::Keyboard), Some(fw.verdict(Part::Keyboard))),
+            ("CORSAIR H100i PLATINUM".into(), "AIO", s.aio_fw.clone().unwrap_or_else(|| "—".into()), None),
         ];
         let w = ui.available_width();
         let (h, _) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::hover());
-        for (x, t) in [(0.0, "Ad"), (0.45, "Module"), (0.65, "Sürüm")] {
+        for (x, t) in [(0.0, "Ad"), (0.38, "Module"), (0.52, "Sürüm"), (0.72, "Durum")] {
             ui.painter().text(Pos2::new(h.left() + 20.0 + w * x, h.center().y), Align2::LEFT_CENTER, t, f_semi(13.0), acui::TEXT2);
         }
-        for (i, (n, m, v)) in rows.iter().enumerate() {
+        for (i, (n, m, v, st)) in rows.iter().enumerate() {
             let (r, _) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::hover());
             if i % 2 == 0 {
                 ui.painter().rect_filled(r, 0.0, acui::CARD);
             }
-            ui.painter().text(Pos2::new(r.left() + 20.0, r.center().y), Align2::LEFT_CENTER, n, f_reg(13.5), acui::TEXT);
-            ui.painter().text(Pos2::new(r.left() + 20.0 + w * 0.45, r.center().y), Align2::LEFT_CENTER, *m, f_reg(13.5), acui::TEXT2);
-            ui.painter().text(Pos2::new(r.left() + 20.0 + w * 0.65, r.center().y), Align2::LEFT_CENTER, v, f_reg(13.5), acui::TEXT2);
+            let p = ui.painter();
+            p.text(Pos2::new(r.left() + 20.0, r.center().y), Align2::LEFT_CENTER, n, f_reg(13.5), acui::TEXT);
+            p.text(Pos2::new(r.left() + 20.0 + w * 0.38, r.center().y), Align2::LEFT_CENTER, *m, f_reg(13.5), acui::TEXT2);
+            p.text(Pos2::new(r.left() + 20.0 + w * 0.52, r.center().y), Align2::LEFT_CENTER, v, f_reg(13.5), acui::TEXT2);
+            if let Some(st) = st {
+                p.text(Pos2::new(r.left() + 20.0 + w * 0.72, r.center().y), Align2::LEFT_CENTER, st.text(), f_reg(13.5), devpages::verdict_color(st));
+            }
+        }
+        if [Part::Mouse, Part::Keyboard, Part::Omni].iter().any(|&p| matches!(fw.verdict(p), fwcheck::Verdict::Available(_))) {
+            ui.add_space(14.0);
+            card_row(ui, "Güncelleme nasıl yapılır?", Some("ASUS sayfasından cihazın \"FW update\" aracını indirip çalıştırın. Öncesinde GearHub'ı tepsiden kapatın, kablosuz cihazı mümkünse kabloyla bağlayın ve güncelleme bitene kadar çıkarmayın."), |ui| {
+                if ac_button(ui, "Klavye Sayfası", true) {
+                    devpages::open_url(fwcheck::KEYBOARD.page);
+                }
+                ui.add_space(10.0);
+                if ac_button(ui, "Fare Sayfası", true) {
+                    devpages::open_url(fwcheck::MOUSE.page);
+                }
+            });
         }
     }
 

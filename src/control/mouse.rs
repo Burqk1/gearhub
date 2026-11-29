@@ -6,7 +6,7 @@
 //! what the mouse reports. They do NOT persist; call [`Mouse::save`] (`50 03`)
 //! afterwards. (G-Helper sends `50 03` after every single write.)
 
-use super::{at, rgb_at, Conn, Rgb, ASUS};
+use super::{at, rgb_at, ver_at, Conn, FwVer, Rgb, ASUS};
 use crate::hid::{Framing, Target};
 use anyhow::{bail, Result};
 use hidapi::HidApi;
@@ -402,6 +402,13 @@ pub fn parse_profile(r: &[u8]) -> Result<(u8, u8)> {
     Ok((at(r, 10)?, at(r, 11)?))
 }
 
+/// `12 00`: mouse firmware P4..P6, receiver firmware P14..P16 (LE, BCD).
+/// Matches AC's `rf_version` 3.00.05 / `version` 2.00.11 on the owner's
+/// mouse, and the `P711_MOUSE_V03_xx_xx.bin` naming in ASUS's updater.
+pub fn parse_versions(r: &[u8]) -> Result<(Option<FwVer>, Option<FwVer>)> {
+    Ok((ver_at(r, 4, 3)?, ver_at(r, 14, 3)?))
+}
+
 /// `12 04 02`: DPI u16 LE at P4+4i
 pub fn parse_dpis(r: &[u8]) -> Result<[u32; STAGES]> {
     let mut out = [0; STAGES];
@@ -474,6 +481,11 @@ impl Mouse {
 
     fn write(&self, pkt: &[u8]) -> Result<()> {
         self.conn.send(pkt, 2).map(|_| ())
+    }
+
+    /// (mouse firmware, its 2.4 GHz receiver firmware) from `12 00`.
+    pub fn read_versions(&self) -> Result<(Option<FwVer>, Option<FwVer>)> {
+        parse_versions(&self.query(&[0x12, 0x00])?)
     }
 
     pub fn read_profile(&self) -> Result<(u8, u8)> {
@@ -589,6 +601,16 @@ impl Mouse {
 mod tests {
     use super::super::check_allowed;
     use super::*;
+
+    #[test]
+    fn versions_from_real_reply() {
+        // `12 00` reply captured from the owner's GLADIUS III (2026-11-29)
+        let r = [0x12, 0x00, 0x00, 0x00, 0x05, 0x00, 0x03, 0x00, 0x05, 0x07, 0x02, 0x03, 0xFF, 0xFF, 0x11, 0x00, 0x02, 0x00];
+        let (m, d) = parse_versions(&r).unwrap();
+        assert_eq!(m.unwrap().to_string(), "3.00.05");
+        assert_eq!(d.unwrap().to_string(), "2.00.11");
+        assert!(parse_versions(&r[..10]).is_err());
+    }
 
     #[test]
     fn dpi_encoding_matches_ghelper_and_decode() {

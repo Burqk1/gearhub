@@ -24,6 +24,9 @@ pub enum Cmd {
     Headset(HeadsetOp),
     /// Keyboard write (verified on AZOTH via OMNI), followed by a read-back.
     Keyboard(KbOp),
+    /// Read firmware versions (`12 00`, read-only) and check ASUS for newer
+    /// ones in the background. Never downloads or writes firmware.
+    Firmware,
 }
 
 #[derive(Clone, Debug)]
@@ -338,6 +341,8 @@ pub struct Snapshot {
 pub struct Shared {
     pub snap: Arc<Mutex<Snapshot>>,
     pub ctx: Arc<Mutex<Option<eframe::egui::Context>>>,
+    /// Kept outside `Snapshot`: the online check thread writes it directly.
+    pub fw: Arc<Mutex<crate::fwcheck::FwState>>,
 }
 
 impl Shared {
@@ -402,6 +407,43 @@ pub fn run(rx: Receiver<Cmd>, shared: Shared, mut cfg: Config) {
             Ok(Cmd::Fast(f)) => {
                 fast = f;
                 force_battery = f;
+            }
+            Ok(Cmd::Firmware) => {
+                let _ = api.refresh_devices();
+                let err = |e: anyhow::Error| {
+                    if crate::control::is_nak(&e) {
+                        "Cihaz uykuda".to_string()
+                    } else if format!("{e:#}").contains("bulunamadi") {
+                        "Cihaz bağlı değil".to_string()
+                    } else {
+                        "Cihaz okunamadı".to_string()
+                    }
+                };
+                use crate::control::{headset::Headset, keyboard::Keyboard, mouse::Mouse};
+                let m = Mouse::open(&api).and_then(|d| d.read_versions()).map_err(err);
+                let k = Keyboard::open(&api).and_then(|d| d.read_versions()).map_err(err);
+                let h = Headset::open(&api).and_then(|d| d.read_versions()).map_err(err);
+                let start = {
+                    let mut f = shared.fw.lock().unwrap();
+                    (f.mouse, f.keyboard, f.headset) = (Some(m), Some(k), Some(h));
+                    !std::mem::replace(&mut f.checking, true)
+                };
+                if start {
+                    let (fw, ctx) = (shared.fw.clone(), shared.ctx.clone());
+                    std::thread::spawn(move || {
+                        let [m, k, h] = crate::fwcheck::check_all();
+                        let mut f = fw.lock().unwrap();
+                        (f.mouse_pkg, f.kb_pkg, f.hs_pkg) = (Some(m), Some(k), Some(h));
+                        f.checking = false;
+                        f.checked_at = Some(SystemTime::now());
+                        drop(f);
+                        if let Some(c) = ctx.lock().unwrap().as_ref() {
+                            c.request_repaint();
+                        }
+                    });
+                }
+                shared.publish(&snap);
+                continue;
             }
             Ok(Cmd::Keyboard(op)) => {
                 let _ = api.refresh_devices();

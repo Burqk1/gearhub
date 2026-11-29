@@ -8,7 +8,7 @@
 //! reduction use a few exact `41 xx` / `61 11` commands (G-Helper `AsusHeadset`),
 //! allowed for this device only through [`EXTRA`].
 
-use super::{at, rgb_at, Conn, Rgb, ASUS};
+use super::{at, rgb_at, ver_at, Conn, FwVer, Rgb, ASUS};
 use crate::hid::{Framing, Target};
 use anyhow::{bail, Result};
 use hidapi::HidApi;
@@ -126,6 +126,12 @@ pub fn parse_light_config(r: &[u8]) -> Result<(u8, u8, Rgb)> {
     Ok((at(r, 4)?, at(r, 5)?, rgb_at(r, 6)?))
 }
 
+/// `12 00`: receiver firmware P4..P7, "USB FW" P8..P11 (LE, BCD).
+/// Matches AC's `dongleVersion` / `USB FW` 00.04.09.00 on the owner's DELTA II.
+pub fn parse_versions(r: &[u8]) -> Result<(Option<FwVer>, Option<FwVer>)> {
+    Ok((ver_at(r, 4, 4)?, ver_at(r, 8, 4)?))
+}
+
 /// `12 07`: sleep P4, battery P5, low-battery P6, prompt P7
 pub fn parse_power(r: &[u8]) -> Result<HeadsetPower> {
     check_inner_nak(r)?;
@@ -150,6 +156,11 @@ impl Headset {
         let r = self.conn.send(p, 2)?;
         check_inner_nak(&r)?;
         Ok(r)
+    }
+
+    /// (receiver firmware, USB firmware) from `12 00`.
+    pub fn read_versions(&self) -> Result<(Option<FwVer>, Option<FwVer>)> {
+        parse_versions(&self.send(&[0x12, 0x00])?)
     }
 
     pub fn read_lighting(&self) -> Result<HeadsetLighting> {
@@ -259,6 +270,15 @@ impl Headset {
 mod tests {
     use super::super::check_allowed;
     use super::*;
+
+    #[test]
+    fn versions_from_real_reply() {
+        // `12 00` reply captured from the owner's DELTA II (2026-11-29)
+        let r = [0x12, 0x00, 0x00, 0x00, 0x00, 0x09, 0x04, 0x00, 0x00, 0x09, 0x04, 0x00, 0x00];
+        let (d, u) = parse_versions(&r).unwrap();
+        assert_eq!(d.unwrap().to_string(), "00.04.09.00");
+        assert_eq!(u.unwrap().to_string(), "00.04.09.00");
+    }
 
     #[test]
     fn packets_match_ghelper() {

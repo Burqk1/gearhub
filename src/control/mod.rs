@@ -45,6 +45,43 @@ impl Rgb {
     }
 }
 
+/// Firmware version as numeric parts, e.g. `3.00.05` = [3, 0, 5].
+/// Ordered part by part, so `3.00.10 > 3.00.05`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FwVer(pub Vec<u16>);
+
+impl FwVer {
+    /// Version bytes as the device reports them, most significant first.
+    /// The bytes are BCD (`0x11` = 11), matching what Armoury Crate shows.
+    pub fn from_bcd(bytes: &[u8]) -> FwVer {
+        FwVer(bytes.iter().map(|&b| (b >> 4) as u16 * 10 + (b & 0x0F) as u16).collect())
+    }
+
+    /// Parse `V03_00_10` / `3.00.10` style text.
+    pub fn parse(s: &str) -> Option<FwVer> {
+        let s = s.trim().trim_start_matches(['V', 'v']);
+        let parts: Option<Vec<u16>> = s.split(['_', '.']).map(|p| p.parse().ok()).collect();
+        parts.filter(|p| p.len() >= 2).map(FwVer)
+    }
+}
+
+impl std::fmt::Display for FwVer {
+    /// `3.00.05` (three parts, like AC) or `00.04.09.00` (four parts, headset).
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        for (i, p) in self.0.iter().enumerate() {
+            if i > 0 {
+                f.write_str(".")?;
+            }
+            if i == 0 && self.0.len() == 3 {
+                write!(f, "{p}")?;
+            } else {
+                write!(f, "{p:02}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Allow-list from docs/PROTOCOLS.md. Anything else is refused before it
 /// reaches the device.
 pub fn check_allowed(payload: &[u8]) -> Result<()> {
@@ -80,6 +117,13 @@ pub(crate) fn at(r: &[u8], i: usize) -> Result<u8> {
     r.get(i)
         .copied()
         .ok_or_else(|| anyhow!("cevap cok kisa ({} bayt, P{i} gerekli)", r.len()))
+}
+
+/// Version stored little-endian at payload `P(i)..P(i+n)`; None if all zero.
+pub(crate) fn ver_at(r: &[u8], i: usize, n: usize) -> Result<Option<FwVer>> {
+    let mut b = r.get(i..i + n).ok_or_else(|| anyhow!("cevap cok kisa ({} bayt, P{i}..P{} gerekli)", r.len(), i + n - 1))?.to_vec();
+    b.reverse();
+    Ok(if b.iter().all(|&x| x == 0) { None } else { Some(FwVer::from_bcd(&b)) })
 }
 
 pub(crate) fn rgb_at(r: &[u8], i: usize) -> Result<Rgb> {
@@ -172,6 +216,19 @@ mod tests {
         assert!(check_allowed_for(&[0x50, 0x40], &X).is_err());
         assert!(check_allowed_for(&[0x12, 0x00], &X).is_ok());
         assert!(check_allowed_for(&[0x41], &X).is_err());
+    }
+
+    #[test]
+    fn fw_version_format_and_order() {
+        let dev = FwVer::from_bcd(&[0x03, 0x00, 0x05]);
+        assert_eq!(dev.to_string(), "3.00.05");
+        assert_eq!(FwVer::from_bcd(&[0x00, 0x04, 0x09, 0x00]).to_string(), "00.04.09.00");
+        assert_eq!(FwVer::from_bcd(&[0x02, 0x00, 0x11]).to_string(), "2.00.11");
+        let pkg = FwVer::parse("V03_00_10").unwrap();
+        assert_eq!(pkg.to_string(), "3.00.10");
+        assert!(pkg > dev);
+        assert!(FwVer::parse("4.00.13").unwrap() < FwVer::from_bcd(&[0x04, 0x00, 0x18]));
+        assert!(FwVer::parse("V0102x").is_none());
     }
 
     #[test]

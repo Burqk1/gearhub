@@ -110,6 +110,26 @@ The 8 bands Armoury Crate shows (125 Hz – 16 kHz) are bands 2–9 of the devic
 - Pump modes: Quiet, Balanced, Extreme.
 - Nothing is written to the device while the Corsair service is running. The service writes back its own curve at every start, so GearHub can stop the service and set it to manual start from the Settings page, or restore it.
 
+### Firmware update check
+
+Each device page has a **Firmware Update** tab, and **Settings → Update Center** lists every device with its installed firmware and whether ASUS has published a newer one. GearHub only compares versions. It never downloads, installs or writes firmware.
+
+| Device | Installed version read from | Compared with |
+|---|---|---|
+| GLADIUS III mouse | `12 00` P4..P6 | `P711_MOUSE_V..` in ASUS's mouse updater |
+| GLADIUS III receiver | `12 00` P14..P16 | Not published by ASUS |
+| AZOTH keyboard | `12 00` P11..P13 | `M701_KEYBOARD_V..` in ASUS's keyboard updater |
+| OMNI receiver | `12 00` P4..P6 (keyboard) | Newest `OMNI_RECEIVER_V..` in either updater |
+| DELTA II headset | `12 00` P4..P11 | Not published by ASUS (updates only through Armoury Crate) |
+
+How the check works:
+
+1. GearHub asks ASUS's public support API which firmware updater is published for the model (`GetPDBIOS`).
+2. It reads only the last 32 KB of that updater zip, which is the zip's table of contents. ASUS names the firmware files inside by version, e.g. `P711_MOUSE_V03_00_10.bin`.
+3. It compares that version with the one the device reports.
+
+The check runs when you open a firmware tab or the Update Center, or press **Check for updates**. It sends only the model name to `www.asus.com` and a range request to `dlcdnets.asus.com`, using Windows' built-in `curl.exe`. To update, use ASUS's "FW update" tool from the device's support page (the **Open ASUS page** button), and quit GearHub from the tray while it runs.
+
 ### Other pages
 
 - **Dashboard:** CPU, RAM, disk and GPU usage; GPU temperature, fan, power and clocks; fan mode selection.
@@ -175,6 +195,7 @@ For diagnostics and hardware tests. Every write command prints the current value
 gearhub probe [-v]            Read-only probe of all devices
 gearhub batt                  Battery levels
 gearhub aio | aio-quiet       H100i status / apply the quiet curve
+gearhub fw                    Installed firmware vs. latest published by ASUS (no download)
 
 gearhub mouse read            All mouse settings
 gearhub mouse poll <hz>       125 | 250 | 500 | 1000
@@ -245,6 +266,7 @@ games.rs       Steam library
 icons.rs       SVG rasterization (resvg)
 images.rs      Device photos and backgrounds
 probe.rs       Read-only diagnostics
+fwcheck.rs     Firmware update check against ASUS's support API (read-only)
 ```
 
 The interface never talks to devices directly. It sends a `Cmd` (such as `Cmd::Mouse(MouseOp::Dpi(..))`). The worker opens the device, writes the setting, saves if needed, reads it back and puts the result in the shared `Snapshot`. The interface shows that value on the next frame. This way the value on screen is always the one read from the device.
@@ -311,7 +333,7 @@ Most of GearHub's private memory is not its own code but the NVIDIA driver loade
 - **Headset audio settings:** equalizer, sidetone and noise reduction are not yet verified on hardware.
 - **Keyboard key remaps:** the keyboard cannot report its current remaps. Remaps made outside GearHub (for example with Armoury Crate) do not show up in GearHub.
 - **Motherboard Aura and ARGB:** interface only. The on-board LEDs need a kernel driver.
-- **Firmware updates:** not done. Use ASUS's own update tool.
+- **Firmware updates:** GearHub checks whether one is available but never installs it. Use ASUS's own update tool.
 - The app runs on Windows only.
 
 ## Documents

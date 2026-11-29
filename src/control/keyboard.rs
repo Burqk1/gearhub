@@ -6,7 +6,7 @@
 //! brightness and colours of an effect are not reported by the keyboard.
 //! Effects apply live; call [`Keyboard::save_lighting`] (`50 55`) to persist.
 
-use super::{at, Conn, Rgb, ASUS};
+use super::{at, ver_at, Conn, FwVer, Rgb, ASUS};
 use crate::hid::{Framing, Target};
 use anyhow::{bail, Result};
 use hidapi::HidApi;
@@ -215,6 +215,12 @@ pub fn parse_state(r: &[u8]) -> Result<KbState> {
     Ok(KbState { profile: if rep == PROFILES { 0 } else { rep }, effect: at(r, 9)? })
 }
 
+/// `12 00`: keyboard firmware P11..P13, OMNI receiver firmware P4..P6 (LE, BCD).
+/// Matches AC's `version` 4.00.18 / `dongle_version` 7.00.08 on the owner's AZOTH.
+pub fn parse_versions(r: &[u8]) -> Result<(Option<FwVer>, Option<FwVer>)> {
+    Ok((ver_at(r, 11, 3)?, ver_at(r, 4, 3)?))
+}
+
 /// `12 01`: (battery % P5, sleep id P6, charging P8). P6 is per G-Helper's
 /// comment only (not hardware-verified yet).
 pub fn parse_power(r: &[u8]) -> Result<(u8, u8, bool)> {
@@ -242,6 +248,11 @@ impl Keyboard {
     /// Raw read for diagnostics (allow-listed `12 xx` only).
     pub fn raw(&self, p: &[u8]) -> Result<Vec<u8>> {
         self.send(p)
+    }
+
+    /// (keyboard firmware, OMNI receiver firmware) from `12 00`.
+    pub fn read_versions(&self) -> Result<(Option<FwVer>, Option<FwVer>)> {
+        parse_versions(&self.send(&[0x12, 0x00])?)
     }
 
     pub fn read_state(&self) -> Result<KbState> {
@@ -345,6 +356,15 @@ impl Keyboard {
 mod tests {
     use super::super::check_allowed;
     use super::*;
+
+    #[test]
+    fn versions_from_real_reply() {
+        // `12 00` reply captured from the owner's AZOTH via OMNI (2026-11-29)
+        let r = [0x12, 0x00, 0x00, 0x00, 0x08, 0x00, 0x07, 0x00, 0x06, 0x04, 0x06, 0x18, 0x00, 0x04, 0x00];
+        let (k, d) = parse_versions(&r).unwrap();
+        assert_eq!(k.unwrap().to_string(), "4.00.18");
+        assert_eq!(d.unwrap().to_string(), "7.00.08");
+    }
 
     const RED: Rgb = Rgb::new(0xFF, 0, 0);
     const BLUE: Rgb = Rgb::new(0, 0, 0xFF);

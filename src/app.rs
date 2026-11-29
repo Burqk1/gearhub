@@ -6,6 +6,7 @@
 use crate::aio::PumpMode;
 use crate::config::{self, Config, FanProfile};
 use crate::images;
+use crate::fwcheck;
 use crate::worker::{self, Battery, Cmd, Shared, Snapshot};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Mesh, Pos2, Rect, RichText, Sense, Shape,
@@ -105,6 +106,8 @@ pub struct GearHubApp {
     mouse_req: bool,
     hs_req: bool,
     kb_req: bool,
+    /// firmware versions + ASUS check requested for this visit
+    fw_req: bool,
 }
 
 #[path = "acpages.rs"]
@@ -641,6 +644,7 @@ impl GearHubApp {
             mouse_req: false,
             hs_req: false,
             kb_req: false,
+            fw_req: false,
         }
     }
 
