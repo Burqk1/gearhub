@@ -4,7 +4,7 @@ Source: Armoury Crate 6.7.6.0 (UWP, package `B9ECED6F.ArmouryCrate_6.7.6.0_x64__
 Window: 1552x866 physical px (client starts y=33 under a 33 px title bar). All coordinates below are window pixels at 100% DPI as captured.
 `PKG` = `C:\Program Files\WindowsApps\B9ECED6F.ArmouryCrate_6.7.6.0_x64__qmba6cd70vzyy` (readable from PowerShell only).
 `CC` = `PKG\ArmouryCrate.Console.Uwp.CommonControl\Assets`
-`SCR` = `C:\Users\burak\AppData\Local\Temp\claude\b87e469d6c239d81\19292f5e-8169-4382-b3ce-3146497e20cd\scratchpad`. Reference screenshots are `SCR\acspec_*.png`, plus older `SCR\ac_kb_*.png`, `SCR\ac_azoth.png`, `SCR\ac_hs.png` and `SCR\ac_ms.png`. Copy them into the repo if you want to keep them, because the scratchpad is temporary.
+`SCR` = the author's local folder of reference screenshots (`acspec_*.png`, `ac_kb_*.png`, `ac_azoth.png`, `ac_hs.png`, `ac_ms.png`). They are not in the repo because they contain ASUS artwork.
 
 Investigation was read-only. Nothing was applied or saved. The keyboard (AZOTH) and the mouse (GLADIUS III) were asleep during the live pass, so their tabs come from earlier screenshots (keyboard) or are missing (mouse; only its offline overlay was captured).
 
